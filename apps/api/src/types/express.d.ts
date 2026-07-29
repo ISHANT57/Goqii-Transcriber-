@@ -1,5 +1,6 @@
 /**
- * Augment Express's Request type with auth context attached by requireAuth.
+ * Augment Express's Request type with context attached by middleware:
+ * requireAuth (doctorId/userEmail) and requestContext (correlationId).
  */
 import "express";
 
@@ -8,6 +9,7 @@ declare global {
     interface Request {
       doctorId?: string;
       userEmail?: string;
+      correlationId?: string;
     }
   }
 }

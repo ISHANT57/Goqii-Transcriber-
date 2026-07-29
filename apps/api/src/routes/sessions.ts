@@ -6,16 +6,19 @@
  */
 import { Router, type Request } from "express";
 import multer from "multer";
+import { z } from "zod";
 import {
   CONSENT_TEXT_EN,
   CONSENT_TEXT_HI,
   CONSENT_TEXT_VERSION,
   REAUTH_MAX_AGE_SECONDS,
   validateSignoff,
+  canTransitionSession,
   type Session,
   type SignoffMethod,
 } from "@gooqi/shared";
-import { supabase, AUDIO_BUCKET } from "../lib/supabase.js";
+import { supabase } from "../lib/supabase.js";
+import { audioStorage } from "../lib/storageProvider.js";
 import { deleteSessionCascade, eraseSessionAudio } from "../lib/deletion.js";
 import {
   enqueueTranscription,
@@ -23,6 +26,8 @@ import {
   enqueueNoteGeneration,
 } from "../lib/queue.js";
 import { requireAuth } from "../middleware/auth.js";
+import { aiLimiter } from "../middleware/rateLimit.js";
+import { validateBody } from "../middleware/validate.js";
 import { asyncHandler, HttpError } from "../middleware/error.js";
 
 export const sessionsRouter = Router();
@@ -112,26 +117,31 @@ async function verifyReauth(
   }
 }
 
+/** PRD SC-2: hard consent gate is expressed IN the schema (agreed must be
+ * literally true) rather than as a separate manual check — a malformed or
+ * missing consent object fails validation before the handler ever runs. */
+const createSessionSchema = z.object({
+  patient: z.object({
+    name: z.string().trim().min(1, "Patient name is required"),
+    phone: z.string().trim().min(1).nullable().optional(),
+  }),
+  consent: z.object({
+    agreed: z.boolean().refine((v) => v === true, "Consent is required to start a session"),
+    language: z.enum(["en", "hi"]).optional(),
+  }),
+});
+
 /* -------------------------------------------------------------------------- */
 /* POST /api/sessions — create patient + session with hard consent gate.       */
 /* -------------------------------------------------------------------------- */
 sessionsRouter.post(
   "/sessions",
+  validateBody(createSessionSchema),
   asyncHandler(async (req, res) => {
     const doctorId = req.doctorId!;
-    const body = req.body ?? {};
-    const patientInput = body.patient ?? {};
-    const consent = body.consent ?? {};
+    const { patient: patientInput, consent } = req.body as z.infer<typeof createSessionSchema>;
 
-    // PRD SC-2: hard consent gate. No consent → no session.
-    if (consent.agreed !== true) {
-      throw new HttpError(400, "Consent is required to start a session");
-    }
-    if (!patientInput.name || typeof patientInput.name !== "string") {
-      throw new HttpError(400, "Patient name is required");
-    }
-
-    const language: string = consent.language === "hi" ? "hi" : "en";
+    const language = consent.language ?? "en";
     const phone: string | null = patientInput.phone ?? null;
 
     // Upsert/create patient for this doctor. Reuse an existing record if the
@@ -275,27 +285,37 @@ sessionsRouter.patch(
     const session = await getOwnedSession(req, req.params.id!);
     const { status } = req.body ?? {};
 
-    const update: Record<string, unknown> = {};
-    if (status !== undefined) {
-      if (status !== "abandoned") {
-        throw new HttpError(400, `Unsupported status transition: ${status}`);
-      }
-      update.status = "abandoned";
-    }
-
-    if (Object.keys(update).length === 0) {
+    if (status === undefined) {
       res.json(session);
       return;
     }
+    if (status !== "abandoned") {
+      throw new HttpError(400, `Unsupported status transition: ${status}`);
+    }
+    // A finalised (signed) session must be immutable — without this check,
+    // any session in any state, including one already signed off with a
+    // re-authentication attestation, could be marked "abandoned". The shared
+    // state machine is the single source of truth for which transitions are
+    // legal; `final` and `abandoned` are both terminal (no outgoing edges).
+    if (!canTransitionSession(session.status, "abandoned")) {
+      throw new HttpError(
+        409,
+        `Cannot abandon a session in "${session.status}" status`,
+      );
+    }
 
-    const { data, error } = await supabase
+    const { data, error, count } = await supabase
       .from("sessions")
-      .update(update)
+      .update({ status: "abandoned" }, { count: "exact" })
       .eq("id", session.id)
+      .eq("status", session.status)
       .select("*")
       .single();
     if (error || !data) {
       throw new HttpError(500, `Failed to update session: ${error?.message}`);
+    }
+    if (!count) {
+      throw new HttpError(409, "Session status changed concurrently — reload and try again");
     }
     res.json(data);
   }),
@@ -343,14 +363,10 @@ sessionsRouter.post(
     }
 
     const storagePath = `sessions/${sessionId}/chunks/${chunkIndex}.webm`;
-    const { error: upErr } = await supabase.storage
-      .from(AUDIO_BUCKET)
-      .upload(storagePath, file.buffer, {
-        contentType: file.mimetype || "audio/webm",
-        upsert: true,
-      });
-    if (upErr) {
-      throw new HttpError(500, `Chunk upload failed: ${upErr.message}`);
+    try {
+      await audioStorage.upload(storagePath, file.buffer, file.mimetype || "audio/webm");
+    } catch (err) {
+      throw new HttpError(500, `Chunk upload failed: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     const { error: rowErr } = await supabase.from("audio_chunks").upsert(
@@ -401,6 +417,7 @@ async function getAcknowledgedIndices(sessionId: string): Promise<number[]> {
 /* -------------------------------------------------------------------------- */
 sessionsRouter.post(
   "/sessions/:id/finalise-audio",
+  aiLimiter,
   asyncHandler(async (req, res) => {
     const session = await getOwnedSession(req, req.params.id!);
 
@@ -441,29 +458,23 @@ sessionsRouter.post(
     // round-trips into one wall-clock round-trip.
     const buffers = await Promise.all(
       chunks.map(async (chunk) => {
-        const { data: blob, error: dErr } = await supabase.storage
-          .from(AUDIO_BUCKET)
-          .download(chunk.storage_path as string);
-        if (dErr || !blob) {
+        try {
+          return await audioStorage.download(chunk.storage_path as string);
+        } catch (err) {
           throw new HttpError(
             500,
-            `Failed to download chunk ${chunk.chunk_index}: ${dErr?.message}`,
+            `Failed to download chunk ${chunk.chunk_index}: ${err instanceof Error ? err.message : String(err)}`,
           );
         }
-        return Buffer.from(await blob.arrayBuffer());
       }),
     );
     const assembled = Buffer.concat(buffers);
 
     const audioPath = `sessions/${session.id}/audio.webm`;
-    const { error: upErr } = await supabase.storage
-      .from(AUDIO_BUCKET)
-      .upload(audioPath, assembled, {
-        contentType: "audio/webm",
-        upsert: true,
-      });
-    if (upErr) {
-      throw new HttpError(500, `Failed to upload assembled audio: ${upErr.message}`);
+    try {
+      await audioStorage.upload(audioPath, assembled, "audio/webm");
+    } catch (err) {
+      throw new HttpError(500, `Failed to upload assembled audio: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     const durationMs = req.body?.audio_duration_ms ?? req.body?.audioDurationMs;
@@ -568,6 +579,7 @@ sessionsRouter.patch(
 /* -------------------------------------------------------------------------- */
 sessionsRouter.post(
   "/sessions/:id/retry",
+  aiLimiter,
   asyncHandler(async (req, res) => {
     const session = await getOwnedSession(req, req.params.id!);
 
@@ -680,6 +692,7 @@ sessionsRouter.patch(
 /* -------------------------------------------------------------------------- */
 sessionsRouter.post(
   "/sessions/:id/summary/regenerate",
+  aiLimiter,
   asyncHandler(async (req, res) => {
     const session = await getOwnedSession(req, req.params.id!);
     // A summary is derived from the finalised note, so only makes sense once
@@ -703,11 +716,36 @@ sessionsRouter.post(
   }),
 );
 
+/**
+ * Optimistic-lock token is required IN the schema — a missing/malformed
+ * `expected_updated_at` never reaches the handler at all. Prescriptions stay
+ * loosely typed here (an array of records) since replacePrescriptions()
+ * already sanitizes each item — duplicating that validation in the schema
+ * would just be the same check written twice.
+ */
+const patchNoteSchema = z.object({
+  expected_updated_at: z
+    .string()
+    .min(1, "expected_updated_at is required (send back the `updated_at` from your last load or save)"),
+  chief_complaint: z.string().nullable().optional(),
+  primary_diagnosis: z.string().nullable().optional(),
+  differentials: z.array(z.string()).optional(),
+  follow_up: z.string().nullable().optional(),
+  follow_up_date: z.string().nullable().optional(),
+  no_medication: z.boolean().optional(),
+  subjective: z.string().nullable().optional(),
+  objective: z.string().nullable().optional(),
+  assessment: z.string().nullable().optional(),
+  plan: z.string().nullable().optional(),
+  prescriptions: z.array(z.record(z.unknown())).optional(),
+});
+
 /* -------------------------------------------------------------------------- */
 /* PATCH /api/sessions/:id/note — autosave SOAP + prescriptions (draft only).   */
 /* -------------------------------------------------------------------------- */
 sessionsRouter.patch(
   "/sessions/:id/note",
+  validateBody(patchNoteSchema),
   asyncHandler(async (req, res) => {
     const session = await getOwnedSession(req, req.params.id!);
     if (session.status !== "draft") {
@@ -718,7 +756,9 @@ sessionsRouter.patch(
       throw new HttpError(404, "No clinical note to edit");
     }
 
-    const body = req.body ?? {};
+    const body = req.body as z.infer<typeof patchNoteSchema>;
+    const expectedUpdatedAt = body.expected_updated_at;
+
     const fields: Record<string, unknown> = { version: "doctor_edited" };
     for (const key of [
       "chief_complaint",
@@ -735,15 +775,22 @@ sessionsRouter.patch(
       if (body[key] !== undefined) fields[key] = body[key];
     }
 
-    const { data: updatedNote, error: nErr } = await supabase
+    const { data: updatedRows, error: nErr } = await supabase
       .from("clinical_notes")
       .update(fields)
       .eq("id", note.id as string)
-      .select("*")
-      .single();
-    if (nErr || !updatedNote) {
-      throw new HttpError(500, `Failed to update note: ${nErr?.message}`);
+      .eq("updated_at", expectedUpdatedAt)
+      .select("*");
+    if (nErr) {
+      throw new HttpError(500, `Failed to update note: ${nErr.message}`);
     }
+    if (!updatedRows || updatedRows.length === 0) {
+      throw new HttpError(
+        409,
+        "This note was changed elsewhere since you last loaded it — reload to see the latest version before saving again.",
+      );
+    }
+    const updatedNote = updatedRows[0];
 
     let prescriptions = await getPrescriptionsForNote(note.id as string);
     if (Array.isArray(body.prescriptions)) {
@@ -763,6 +810,7 @@ sessionsRouter.patch(
 /* -------------------------------------------------------------------------- */
 sessionsRouter.post(
   "/sessions/:id/signoff",
+  aiLimiter,
   asyncHandler(async (req, res) => {
     const session = await getOwnedSession(req, req.params.id!);
     if (session.status !== "draft") {

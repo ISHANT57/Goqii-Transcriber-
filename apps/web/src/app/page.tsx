@@ -46,7 +46,7 @@ export default function LandingPage() {
       {/* Hero Section */}
       <Hero />
       
-      {/* Trust Bar (Hospital Partners) */}
+      {/* Design principles bar */}
       <TrustBar />
 
       {/* Statistics Band */}
@@ -66,9 +66,6 @@ export default function LandingPage() {
 
       {/* Bento Grid: Why Us Section */}
       <WhyUs />
-
-      {/* Customer Case Studies Section */}
-      <CustomerStoriesSection />
 
       {/* Public Product Roadmap Section */}
       <ProductRoadmapSection />
@@ -541,26 +538,26 @@ function HeroDashboardConsole() {
 
 /* -------------------------------------------------------------------------- */
 function TrustBar() {
-  const partners = [
-    { name: "Apollo Hospitals", region: "Apollo Group" },
-    { name: "Max Healthcare", region: "Max Clinic" },
-    { name: "Fortis Healthcare", region: "Fortis Net" },
-    { name: "Manipal Hospitals", region: "Manipal Hub" },
-    { name: "Medanta Medicity", region: "Medanta Group" },
+  // Real, verifiable design principles — not fabricated customer/hospital
+  // endorsements. Swap this out for genuine logos/testimonials once there
+  // are real users to name.
+  const principles = [
+    { label: "Consent-first by design" },
+    { label: "Hindi, Hinglish & English" },
+    { label: "Append-only audit trail" },
+    { label: "Built for Indian OPDs" },
   ];
   return (
     <section className="border-y border-white/[0.06] bg-iris-shadow/10 relative z-10 py-12">
       <div className="mx-auto max-w-6xl px-6">
         <p className="text-center text-caption text-pearl/35 font-semibold tracking-widest uppercase mb-6">
-          trusted by physicians at leading clinical systems
+          designed around
         </p>
-        <div className="flex flex-wrap items-center justify-around gap-8 opacity-65 grayscale contrast-200">
-          {partners.map((p) => (
-            <div key={p.name} className="flex items-center gap-2 text-cloud-white">
-              <span className="flex size-7 items-center justify-center rounded-[5px] bg-iris-glow/60 text-mint-vital font-bold text-[13px] border border-white/[0.08]">
-                🏥
-              </span>
-              <span className="text-[17px] font-semibold tracking-[-0.3px]">{p.name}</span>
+        <div className="flex flex-wrap items-center justify-around gap-8 opacity-80">
+          {principles.map((p) => (
+            <div key={p.label} className="flex items-center gap-2 text-cloud-white">
+              <span className="size-1.5 rounded-full bg-mint-vital" />
+              <span className="text-[15px] font-semibold tracking-[-0.2px]">{p.label}</span>
             </div>
           ))}
         </div>
@@ -954,261 +951,6 @@ function WhyUs() {
                 <span className="text-mint-vital font-bold block">Validated Prescription:</span>
                 <span className="text-cloud-white font-medium">Tab. Paracetamol 650mg BD (1-0-1)</span>
               </div>
-            </div>
-          </div>
-
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-function CustomerStoriesSection() {
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [isVideoPlaying, setIsVideoPlaying] = useState(false);
-  const [simulatedTime, setSimulatedTime] = useState(0);
-
-  const stories = [
-    {
-      doctorName: "Dr. Rohan Mehta",
-      specialty: "General Medicine & Diabetology",
-      hospital: "Max Super Speciality Hospital, New Delhi",
-      consultations: "3,420+ Consultations",
-      timeSaved: "2.5 Hours Saved Daily",
-      clinicSize: "18-24 Patients/Day",
-      quote: "Gooqi Scribe has completely eliminated my evening charting backlog. The Hinglish engine picks up mixed terms like 'dono time khana khane ke baad' and translates it to correct clinical instructions instantly.",
-      before: "15 min / patient",
-      after: "2 min / review",
-      improvement: "86% Faster",
-      videoText: "Demonstrating Hinglish voice-to-script translation pipeline",
-      results: "Significantly improved doctor-patient face time. Standardized ICD-10 suggestions reduced prescription errors to near zero.",
-    },
-    {
-      doctorName: "Dr. Priya Nair",
-      specialty: "Consultant Pediatrician",
-      hospital: "Apollo Clinics, Bengaluru",
-      consultations: "2,150+ Consultations",
-      timeSaved: "3.2 Hours Saved Daily",
-      clinicSize: "30-35 Patients/Day",
-      quote: "In pediatrics, keeping eye-contact is crucial for trust. With Gooqi, I don't type a single word during the visit. The AI structures raw speech into professional SOAP drafts with flawless accuracy.",
-      before: "12 min / patient",
-      after: "1.5 min / review",
-      improvement: "87.5% Faster",
-      videoText: "Pediatric outpatient audio capture with background filter Active",
-      results: "Increased pediatric patient intake by 25% without working late. Fully compliant SOAP notes copied to EMR with a single click.",
-    },
-    {
-      doctorName: "Dr. Amit Verma",
-      specialty: "Interventional Cardiologist",
-      hospital: "Medanta Medicity, Gurugram",
-      consultations: "1,880+ Consultations",
-      timeSaved: "2.1 Hours Saved Daily",
-      clinicSize: "15-20 Patients/Day",
-      quote: "The deep learning ASR handles complex cardiology terminology like 'echocardiography', 'EF 45%', and 'left ventricular hypertrophy' with high fidelity. Real time entity extraction is top tier.",
-      before: "18 min / patient",
-      after: "3 min / review",
-      improvement: "83% Faster",
-      videoText: "Cardiovascular clinical dictionary ingestion telemetry",
-      results: "Comprehensive notes for complex cardiac cases drafted in real time. Absolute peace of mind with on-device buffer protocols.",
-    }
-  ];
-
-  useEffect(() => {
-    setIsVideoPlaying(false);
-    setSimulatedTime(0);
-  }, [currentIndex]);
-
-  useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (isVideoPlaying) {
-      interval = setInterval(() => {
-        setSimulatedTime((prev) => (prev >= 45 ? 0 : prev + 1));
-      }, 1000);
-    }
-    return () => clearInterval(interval);
-  }, [isVideoPlaying]);
-
-  const story = stories[currentIndex];
-
-  const handlePrev = () => {
-    setCurrentIndex((prev) => (prev === 0 ? stories.length - 1 : prev - 1));
-  };
-
-  const handleNext = () => {
-    setCurrentIndex((prev) => (prev === stories.length - 1 ? 0 : prev + 1));
-  };
-
-  return (
-    <section className="scroll-mt-20 border-y border-white/[0.06] bg-iris-shadow/15 py-28 relative overflow-hidden">
-      <div className="pointer-events-none absolute right-1/10 top-1/4 h-[300px] w-[300px] bg-[radial-gradient(circle_at_center,rgba(64,60,213,0.04),transparent_70%)] blur-3xl" />
-      
-      <div className="mx-auto max-w-6xl px-6">
-        <SectionHeading
-          eyebrow="Clinical Efficacy"
-          title="Verified hospital case studies & impact metrics"
-        />
-
-        <div className="mt-16 relative">
-          <div className="bg-iris-shadow border border-white/[0.08] rounded-cards shadow-2xl p-6 lg:p-10 transition-all duration-300 hover:border-white/[0.12]">
-            <div className="grid gap-8 lg:grid-cols-[1.2fr_1.8fr] items-start">
-              
-              <div className="space-y-4">
-                <div className="relative aspect-video rounded-xl bg-deep-iris border border-white/[0.06] overflow-hidden group shadow-lg flex flex-col justify-center items-center">
-                  <div className="absolute inset-0 bg-[linear-gradient(rgba(18,16,80,0)_95%,rgba(0,0,0,0.35)_95%)] bg-[length:100%_8px] pointer-events-none opacity-20" />
-                  
-                  {isVideoPlaying ? (
-                    <div className="absolute inset-0 bg-deep-iris flex flex-col justify-between p-4 font-mono text-[11px] text-pearl/65 select-none">
-                      <div className="flex justify-between items-center text-mint-vital border-b border-white/[0.04] pb-2">
-                        <span className="flex items-center gap-1.5 animate-pulse">
-                          <span className="size-2 rounded-full bg-destructive" /> PLAYING DEMO
-                        </span>
-                        <span>00:{simulatedTime.toString().padStart(2, "0")} / 00:45</span>
-                      </div>
-                      
-                      <div className="flex-1 flex items-center justify-center gap-1.5 px-6">
-                        {[...Array(20)].map((_, i) => {
-                          const randomHeight = Math.floor(Math.random() * 85) + 15;
-                          return (
-                            <span 
-                              key={i} 
-                              className="w-1 bg-clinical-cyan rounded-full transition-all duration-200"
-                              style={{ height: `${randomHeight}%` }}
-                            />
-                          );
-                        })}
-                      </div>
-
-                      <div className="border-t border-white/[0.04] pt-2 text-center text-clinical-cyan text-[10px]">
-                        {story.videoText}
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="absolute inset-0 bg-gradient-to-tr from-iris-shadow to-iris-glow/40 flex flex-col justify-center items-center p-6 text-center">
-                        <div className="size-20 rounded-full bg-deep-iris border border-white/[0.1] flex items-center justify-center shadow-lg relative group-hover:scale-105 transition-transform duration-300">
-                          <svg className="size-10 text-pearl/50" fill="currentColor" viewBox="0 0 24 24">
-                            <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
-                          </svg>
-                          <span className="absolute -bottom-1 -right-1 size-5 rounded-full bg-mint-vital border-2 border-deep-iris flex items-center justify-center">
-                            <Check className="size-3 text-deep-iris stroke-[3.5]" />
-                          </span>
-                        </div>
-                        <span className="mt-4 font-semibold text-cloud-white text-[14px]">{story.doctorName}</span>
-                        <span className="text-[10px] text-clinical-cyan font-bold uppercase tracking-wider mt-1">{story.specialty}</span>
-                      </div>
-
-                      <button 
-                        onClick={() => setIsVideoPlaying(true)}
-                        className="absolute size-14 rounded-full bg-iris-pulse/90 hover:bg-iris-pulse text-cloud-white border border-white/[0.2] flex items-center justify-center shadow-2xl hover:scale-110 transition-all duration-300 cursor-pointer group-hover:shadow-[0_0_15px_#5350cc]"
-                      >
-                        <Play className="size-5 fill-current translate-x-0.5" />
-                      </button>
-
-                      <div className="absolute bottom-3 left-3 bg-deep-iris/80 backdrop-blur-sm border border-white/[0.06] rounded px-2.5 py-1 text-[10px] font-bold text-pearl/70 flex items-center gap-1.5 uppercase tracking-wide">
-                        <span className="size-1.5 rounded-full bg-mint-vital" /> Watch Case Demo
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                <div className="rounded-xl bg-deep-iris/50 border border-white/[0.04] p-4 space-y-2.5 text-[12px]">
-                  <div className="flex justify-between border-b border-white/[0.04] pb-1.5">
-                    <span className="text-pearl/40">Hospital:</span>
-                    <span className="text-cloud-white font-medium text-right max-w-[180px] truncate">{story.hospital}</span>
-                  </div>
-                  <div className="flex justify-between border-b border-white/[0.04] pb-1.5">
-                    <span className="text-pearl/40">Clinical Volume:</span>
-                    <span className="text-mint-vital font-bold">{story.consultations}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-pearl/40">Time Savings:</span>
-                    <span className="text-clinical-cyan font-bold">{story.timeSaved}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-col justify-between h-full space-y-6">
-                <div className="space-y-4">
-                  <div className="text-[36px] font-serif text-iris-pulse leading-none">&ldquo;</div>
-                  <p className="text-[17px] leading-relaxed text-cloud-white font-medium italic mt-[-10px]">
-                    {story.quote}
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[14px] font-bold text-cloud-white">{story.doctorName}</span>
-                    <span className="text-pearl/45">•</span>
-                    <span className="text-[12px] text-pearl/50 uppercase font-semibold">{story.specialty}</span>
-                  </div>
-                </div>
-
-                <div className="space-y-3 pt-6 border-t border-white/[0.06]">
-                  <h4 className="text-[10px] font-bold text-pearl/45 uppercase tracking-wider">Clinical Efficacy Audited Metrics</h4>
-                  
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                    <div className="rounded-lg bg-deep-iris/60 border border-white/[0.04] p-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-pearl/40 block">Before Scribe</span>
-                      <span className="text-[14px] font-semibold text-pearl/50 mt-1 block line-through decoration-destructive/40">{story.before}</span>
-                    </div>
-                    <div className="rounded-lg bg-deep-iris/60 border border-white/[0.04] p-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-pearl/40 block">With Gooqi</span>
-                      <span className="text-[15px] font-bold text-mint-vital mt-1 block">{story.after}</span>
-                    </div>
-                    <div className="rounded-lg bg-deep-iris/60 border border-white/[0.04] p-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-pearl/40 block">Efficiency gain</span>
-                      <span className="text-[15px] font-bold text-clinical-cyan mt-1 block">{story.improvement}</span>
-                    </div>
-                    <div className="rounded-lg bg-deep-iris/60 border border-white/[0.04] p-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-pearl/40 block">OPD Volume</span>
-                      <span className="text-[15px] font-bold text-cloud-white mt-1 block">{story.clinicSize}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="p-4 bg-deep-iris/30 border border-white/[0.04] rounded-xl text-[13px] text-pearl/75 leading-relaxed">
-                  <strong className="text-cloud-white block mb-0.5">Audited Results:</strong>
-                  {story.results}
-                </div>
-
-              </div>
-
-            </div>
-          </div>
-
-          <div className="mt-8 flex flex-col sm:flex-row justify-between items-center gap-6">
-            <div className="flex gap-2 w-full max-w-[200px] items-center">
-              {stories.map((_, idx) => (
-                <div 
-                  key={idx}
-                  onClick={() => setCurrentIndex(idx)}
-                  className={`h-1.5 rounded-full cursor-pointer transition-all duration-300 flex-1 ${
-                    idx === currentIndex 
-                      ? "bg-clinical-cyan w-8 shadow-[0_0_8px_rgba(0,255,255,0.4)]" 
-                      : "bg-white/[0.08] hover:bg-white/[0.15]"
-                  }`}
-                />
-              ))}
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button 
-                onClick={handlePrev}
-                className="size-11 rounded-full bg-deep-iris/60 border border-white/[0.06] hover:bg-deep-iris hover:border-white/[0.12] text-cloud-white flex items-center justify-center transition-all cursor-pointer"
-                aria-label="Previous Case Study"
-              >
-                <svg className="size-5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
-                </svg>
-              </button>
-              
-              <button 
-                onClick={handleNext}
-                className="size-11 rounded-full bg-deep-iris/60 border border-white/[0.06] hover:bg-deep-iris hover:border-white/[0.12] text-cloud-white flex items-center justify-center transition-all cursor-pointer"
-                aria-label="Next Case Study"
-              >
-                <svg className="size-5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-                </svg>
-              </button>
             </div>
           </div>
 
@@ -1626,8 +1368,8 @@ function LightInversionSection() {
               <ShieldCheck className="size-8 stroke-[1.8]" />
             </div>
             <div>
-              <h4 className="text-[16px] font-semibold text-deep-iris tracking-tight">DPDP Act Compliant</h4>
-              <p className="text-[12px] text-deep-iris/70 font-medium">Indian health data local storage</p>
+              <h4 className="text-[16px] font-semibold text-deep-iris tracking-tight">DPDP-Ready Design</h4>
+              <p className="text-[12px] text-deep-iris/70 font-medium">Consent-first, Indian health data local storage</p>
             </div>
           </div>
 
@@ -1639,8 +1381,8 @@ function LightInversionSection() {
               <BadgeCheck className="size-8 stroke-[1.8]" />
             </div>
             <div>
-              <h4 className="text-[16px] font-semibold text-deep-iris tracking-tight">ISO 27001 Certified</h4>
-              <p className="text-[12px] text-deep-iris/70 font-medium">Append-only audit logs system</p>
+              <h4 className="text-[16px] font-semibold text-deep-iris tracking-tight">Append-Only Audit Trail</h4>
+              <p className="text-[12px] text-deep-iris/70 font-medium">Every consent + signoff is immutably logged</p>
             </div>
           </div>
         </div>

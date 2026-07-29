@@ -1,0 +1,40 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pnpm --filter @gooqi/api run typecheck)",
+      "Bash(npx tsx *)",
+      "Bash(rm d:/gooqi-medical-transcriber/apps/api/src/scratch_check_jobs.ts /tmp/check_jobs_table.ts)",
+      "Bash(npx tsc *)",
+      "Bash(curl -sI https://www.autonxt.in/ --max-time 20)",
+      "Bash(curl -s https://www.autonxt.in/ --max-time 20 -o /tmp/autonxt_home.html -w \"HTTP %{http_code}, size %{size_download} bytes\\\\n\")",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\\\\n\" https://www.autonxt.in/robots.txt --max-time 15)",
+      "Bash(curl -s https://www.autonxt.in/robots.txt --max-time 15)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\\\\n\" https://www.autonxt.in/sitemap.xml --max-time 15)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\\\\n\" https://www.autonxt.in/.well-known/security.txt --max-time 15)",
+      "Bash(curl -sI https://autonxt.in/ --max-time 20)",
+      "Bash(curl -sI http://autonxt.in/ --max-time 20)",
+      "Bash(curl -sI http://www.autonxt.in/ --max-time 20)",
+      "Bash(curl -sD - -o /dev/null https://www.autonxt.in/ --max-time 20)",
+      "Bash(curl -sI https://www.autonxt.in/wp-admin --max-time 15)",
+      "Bash(curl -sI https://www.autonxt.in/.git/config --max-time 15)",
+      "Bash(grep -oE '\"\\(https?:\\)?//[a-zA-Z0-9._-]+\\\\.[a-zA-Z]{2,}[a-zA-Z0-9._~:/?#\\\\[\\\\]@!$&\\(\\)*+,;=%-]*\"' /tmp/main.js)",
+      "Bash(grep -oE '\\(api[_-]?key|apikey|API_KEY|token|secret|firebase|sentry|dsn|recaptcha|GTM-[A-Z0-9]+|G-[A-Z0-9]{6,}\\)[^,;]{0,80}' /tmp/main.js -i)",
+      "Bash(curl -sL -o /tmp/wpadmin.html -w \"final_url=%{url_effective} code=%{http_code} size=%{size_download}\\\\n\" https://www.autonxt.in/wp-admin --max-time 20)",
+      "Bash(openssl s_client -connect www.autonxt.in:443 -servername www.autonxt.in)",
+      "Bash(openssl x509 *)",
+      "Bash(curl -sI https://www.autonxt.in/ -H \"Origin: https://evil.example.com\" --max-time 15)",
+      "Bash(curl -s -X OPTIONS -D - -o /dev/null https://www.autonxt.in/ --max-time 15)",
+      "Bash(grep -oE '\\(fetch\\\\\\(|axios\\\\.\\(get|post\\)\\\\\\(|XMLHttpRequest\\)[^\\)]{0,60}' /tmp/main.js)",
+      "Bash(grep -oE 'gtag\\\\\\(|G-[A-Z0-9]{8,}|GTM-[A-Z0-9]{4,}' /tmp/main.js)",
+      "Bash(xargs -I{} basename {})",
+      "Bash(git fetch *)",
+      "Bash(git add *)",
+      "Bash(git commit -m ' *)",
+      "Bash(git push *)",
+      "Bash(timeout 180 npx next build)"
+    ],
+    "additionalDirectories": [
+      "\\tmp"
+    ]
+  }
+}

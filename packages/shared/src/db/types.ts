@@ -116,6 +116,8 @@ export interface ClinicalNoteRow {
   assessment: string | null;
   plan: string | null;
   created_at: string;
+  /** Bumped by DB trigger on every UPDATE — the optimistic-lock token for PATCH /note. */
+  updated_at: string;
 }
 
 export interface PrescriptionRow {
