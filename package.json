@@ -13,6 +13,7 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "preflight": "node scripts/preflight.mjs",
+    "backup": "node scripts/backup.mjs",
     "clean": "turbo run clean && node -e \"fs.rmSync('node_modules', { recursive: true, force: true })\""
   },
   "devDependencies": {

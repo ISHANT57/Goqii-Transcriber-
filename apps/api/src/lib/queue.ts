@@ -9,7 +9,7 @@
  * fire-and-forget behaviour so the app keeps working until migration 0015 is
  * applied. Once applied, jobs become durable automatically.
  */
-import { enqueueJob, JobsTableMissingError } from "./jobs.js";
+import { postgresQueueProvider, JobsTableMissingError, type JobType } from "./jobs.js";
 import {
   processTranscribe,
   processGenerateNote,
@@ -23,15 +23,20 @@ function runInProcess(label: string, fn: () => Promise<void>): void {
   }, 0);
 }
 
-/** Enqueue durably; fall back to in-process execution if the table is absent. */
+/**
+ * Enqueue durably; fall back to in-process execution if the table is absent.
+ * Depends only on the QueueProvider interface (packages/shared), not on
+ * jobs.ts's Postgres-specific internals — swapping `postgresQueueProvider`
+ * for a different QueueProvider implementation needs no change here.
+ */
 async function enqueueOrRun(
-  type: Parameters<typeof enqueueJob>[0],
+  type: JobType,
   sessionId: string,
   payload: Record<string, unknown>,
   fallback: () => Promise<void>,
 ): Promise<void> {
   try {
-    await enqueueJob(type, sessionId, payload);
+    await postgresQueueProvider.enqueue(type, sessionId, payload);
   } catch (err) {
     if (err instanceof JobsTableMissingError) {
       console.warn(

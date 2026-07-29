@@ -1,0 +1,32 @@
+name: Manual DB backup
+
+# workflow_dispatch ONLY — deliberately not on a schedule. This repo has no
+# SUPABASE_SERVICE_ROLE_KEY secret configured yet; add it (Settings → Secrets
+# and variables → Actions) before this can run, and switch to a `schedule:`
+# trigger yourself once you want it automatic. See scripts/backup.mjs for why
+# a scripted export (not a paid platform's PITR) is the right scope here.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Export tables
+        run: node scripts/backup.mjs
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+
+      - name: Upload backup as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-backup-${{ github.run_id }}
+          path: backups/
+          retention-days: 30

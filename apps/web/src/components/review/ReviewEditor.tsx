@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { SpeakerLabel, Turn } from "@gooqi/shared";
-import { useApi } from "@/lib/api";
+import { ApiError, useApi } from "@/lib/api";
 import { createClient } from "@/lib/supabase/client";
 import { COMMON_DRUGS, checkAllergyConflicts, checkDose, checkFrequency } from "@/lib/drugSafety";
 import type {
@@ -60,6 +60,7 @@ function emptyNote(): NoteFields {
     follow_up: "",
     follow_up_date: null,
     no_medication: false,
+    updated_at: null,
   };
 }
 
@@ -232,14 +233,21 @@ export function ReviewEditor({
     setSaving(true);
     try {
       const current = stateRef.current;
-      await request(`/api/sessions/${sessionId}/note`, {
-        method: "PATCH",
-        body: {
-          ...current.note,
-          prescriptions: current.prescriptions,
-          no_medication: current.note.no_medication,
+      const res = await request<{ note: { updated_at: string } }>(
+        `/api/sessions/${sessionId}/note`,
+        {
+          method: "PATCH",
+          body: {
+            ...current.note,
+            expected_updated_at: current.note.updated_at,
+            prescriptions: current.prescriptions,
+            no_medication: current.note.no_medication,
+          },
         },
-      });
+      );
+      // Advance the optimistic-lock token so the *next* save is conditioned
+      // on what we just wrote, not on the value from the original page load.
+      setNote((n) => ({ ...n, updated_at: res.note.updated_at }));
       // Best-effort transcript persistence (separate resource).
       await request(`/api/sessions/${sessionId}/transcript`, {
         method: "PATCH",
@@ -254,8 +262,21 @@ export function ReviewEditor({
         }),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed.");
-      toast.error(err instanceof Error ? err.message : "Save failed.");
+      const isConflict = err instanceof ApiError && err.status === 409;
+      const msg = isConflict
+        ? "This note was changed elsewhere (another tab?) — reload the page to see the latest version before saving again."
+        : err instanceof Error
+          ? err.message
+          : "Save failed.";
+      setError(msg);
+      toast.error(msg, { duration: isConflict ? 15_000 : undefined });
+      if (isConflict) {
+        // Stop autosaving against a token the server will keep rejecting —
+        // further edits would just repeat the same conflict every 30s until
+        // the doctor reloads.
+        dirtyRef.current = false;
+        setDirty(false);
+      }
     } finally {
       setSaving(false);
     }

@@ -4,8 +4,14 @@
  * stored. Aggregated in memory (mirrors the batching pattern in sessions.ts /
  * patients.ts) rather than a SQL view — data volume for a single doctor is
  * small enough that this is simpler and needs no migration.
+ *
+ * Cached per-doctor for CACHE_TTL_MS: this recomputes three full
+ * aggregations over the doctor's ENTIRE history on every uncached call — see
+ * packages/shared/src/cache/CacheProvider.ts for why an in-memory cache is
+ * the right (not merely simplified) choice for one process.
  */
 import { Router } from "express";
+import { InMemoryCacheProvider } from "@gooqi/shared";
 import { supabase } from "../lib/supabase.js";
 import { requireAuth } from "../middleware/auth.js";
 import { asyncHandler, HttpError } from "../middleware/error.js";
@@ -16,6 +22,14 @@ analyticsRouter.use(requireAuth);
 
 const WEEKS = 8;
 const TOP_N = 5;
+const CACHE_TTL_MS = 60_000;
+const analyticsCache = new InMemoryCacheProvider();
+
+export interface AnalyticsPayload {
+  visitsByWeek: { week: string; count: number }[];
+  topDiagnoses: { label: string; count: number }[];
+  topDrugs: { label: string; count: number }[];
+}
 
 /** Monday-anchored start-of-week label (YYYY-MM-DD) for a date. */
 function weekStart(d: Date): string {
@@ -53,6 +67,13 @@ analyticsRouter.get(
   "/analytics",
   asyncHandler(async (req, res) => {
     const doctorId = req.doctorId!;
+
+    const cacheKey = `analytics:${doctorId}`;
+    const cached = await analyticsCache.get<AnalyticsPayload>(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
 
     const { data: sessions, error: sErr } = await supabase
       .from("sessions")
@@ -116,6 +137,8 @@ analyticsRouter.get(
       );
     }
 
-    res.json({ visitsByWeek, topDiagnoses, topDrugs });
+    const payload: AnalyticsPayload = { visitsByWeek, topDiagnoses, topDrugs };
+    await analyticsCache.set(cacheKey, payload, CACHE_TTL_MS);
+    res.json(payload);
   }),
 );
