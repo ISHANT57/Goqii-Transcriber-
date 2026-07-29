@@ -81,6 +81,13 @@ export interface NoteFields {
   follow_up: string;
   follow_up_date: string | null;
   no_medication: boolean;
+  /**
+   * Optimistic-lock token (DB `updated_at`, bumped on every save). Sent back
+   * as `expected_updated_at` on the next PATCH so the server can detect a
+   * concurrent edit (another tab, another writer) instead of silently
+   * overwriting it. Null only before the note has ever loaded.
+   */
+  updated_at: string | null;
 }
 
 /** A row in GET /api/reminders — a finalised session with a follow-up due soon/overdue. */

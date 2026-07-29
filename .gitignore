@@ -55,3 +55,6 @@ twa-manifest.json
 
 # large local test assets (not source) — use Git LFS if these must be shared
 mockaudios/
+
+# backup exports (scripts/backup.mjs) — contain real patient data, never commit
+/backups/

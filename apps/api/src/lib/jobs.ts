@@ -13,11 +13,14 @@
  *
  * Public surface is intentionally tiny: enqueueJob(), startJobRunner().
  */
+import { ConsoleNotificationProvider, type QueueProvider } from "@gooqi/shared";
 import { supabase } from "./supabase.js";
+import { logger } from "./logger.js";
 import {
   processTranscribe,
   processGenerateNote,
   processGenerateSummary,
+  forceSessionFailureFromCurrentStatus,
 } from "./processor.js";
 
 export type JobType = "transcribe" | "generate_note" | "generate_summary";
@@ -42,6 +45,18 @@ export class JobsTableMissingError extends Error {
 const CONCURRENCY = 1;
 const POLL_INTERVAL_MS = 10_000;
 const MAX_BACKOFF_SECONDS = 60;
+// A job holding "running" longer than this is presumed hung (a network call
+// that never resolved nor timed out) rather than crashed — recoverOrphaned()
+// only catches the crash case, at process boot. 5 minutes is generous
+// headroom over the slowest real call in this pipeline (FasterWhisper's own
+// 300s timeout) while still recovering a genuinely stuck job within a
+// single free-tier process's uptime, not just across a restart.
+const JOB_LEASE_MS = 5 * 60 * 1000;
+
+// Extension point for a real notification channel (SMS/email/WhatsApp) — see
+// NotificationProvider's doc comment. Console-only today; wired into the one
+// event that genuinely warrants alerting a doctor: a job permanently failing.
+const notifications = new ConsoleNotificationProvider();
 
 /** True if a PostgREST error means the table/relation does not exist. */
 function isMissingTable(err: { code?: string; message?: string } | null): boolean {
@@ -75,6 +90,16 @@ export async function enqueueJob(
   }
   kickRunner();
 }
+
+/**
+ * This queue's implementation of the provider-neutral QueueProvider
+ * (packages/shared) — the surface a caller (queue.ts) actually depends on.
+ * Swapping to SQS/BullMQ later means writing one new object satisfying this
+ * same interface, not touching queue.ts or any route.
+ */
+export const postgresQueueProvider: QueueProvider = {
+  enqueue: (type, sessionId, payload) => enqueueJob(type as JobType, sessionId, payload),
+};
 
 // ─── Runner ─────────────────────────────────────────────────────────────────
 
@@ -115,7 +140,7 @@ async function claimNext(): Promise<JobRow | null> {
     .maybeSingle();
   if (error) {
     if (!isMissingTable(error)) {
-      console.error("[jobs] claim query failed:", error.message);
+      logger.error("claim query failed", { err: error.message });
     }
     return null;
   }
@@ -153,9 +178,15 @@ async function settle(job: JobRow, err: unknown): Promise<void> {
   if (job.attempts < job.max_attempts) {
     const backoff = Math.min(MAX_BACKOFF_SECONDS, 5 * 2 ** (job.attempts - 1));
     const runAfter = new Date(Date.now() + backoff * 1000).toISOString();
-    console.warn(
-      `[jobs] ${job.type} (${job.id}) failed, retry ${job.attempts}/${job.max_attempts} in ${backoff}s: ${message}`,
-    );
+    logger.warn("job failed, will retry", {
+      sessionId: job.session_id,
+      jobId: job.id,
+      jobType: job.type,
+      attempt: job.attempts,
+      maxAttempts: job.max_attempts,
+      backoffSeconds: backoff,
+      err: message,
+    });
     await supabase
       .from("processing_jobs")
       .update({
@@ -167,11 +198,31 @@ async function settle(job: JobRow, err: unknown): Promise<void> {
       })
       .eq("id", job.id);
   } else {
-    console.error(`[jobs] ${job.type} (${job.id}) failed permanently: ${message}`);
+    logger.error("job failed permanently", {
+      sessionId: job.session_id,
+      jobId: job.id,
+      jobType: job.type,
+      err: message,
+    });
     await supabase
       .from("processing_jobs")
       .update({ status: "failed", last_error: message, updated_at: nowIso })
       .eq("id", job.id);
+    // The job queue has given up — this is the ONE place a session should be
+    // forced into a terminal, doctor-visible failure status for this job.
+    // (Every attempt before this one deliberately left the session's status
+    // alone, precisely so it wouldn't flash a scary terminal state on a
+    // retry that was about to succeed.)
+    await forceSessionFailureFromCurrentStatus(job.session_id, message).catch((e) =>
+      logger.error("failed to mark session as failed", { sessionId: job.session_id, err: String(e) }),
+    );
+    await notifications
+      .notify({
+        type: "job_permanently_failed",
+        sessionId: job.session_id,
+        message: `${job.type} failed after ${job.max_attempts} attempts: ${message}`,
+      })
+      .catch((e) => logger.error("notification failed", { sessionId: job.session_id, err: String(e) }));
   }
 }
 
@@ -207,7 +258,7 @@ async function drain(): Promise<void> {
 
 /** Fire the drain loop without awaiting (safe to call from request handlers). */
 export function kickRunner(): void {
-  void drain().catch((err) => console.error("[jobs] drain crashed:", err));
+  void drain().catch((err) => logger.error("drain crashed", { err: String(err) }));
 }
 
 /**
@@ -222,7 +273,36 @@ async function recoverOrphaned(): Promise<void> {
     .update({ status: "pending", locked_at: null, run_after: nowIso, updated_at: nowIso })
     .eq("status", "running");
   if (error && !isMissingTable(error)) {
-    console.error("[jobs] orphan recovery failed:", error.message);
+    logger.error("orphan recovery failed", { err: error.message });
+  }
+}
+
+/**
+ * Reclaim jobs stuck "running" past JOB_LEASE_MS WITHOUT a crash/restart —
+ * e.g. a hung network call inside a still-alive process (recoverOrphaned()
+ * only fires once, at boot, so it can't catch this). Runs on every poll tick
+ * alongside kickRunner(), so a hung job is recovered within one poll
+ * interval of its lease expiring, not just on the next deploy.
+ */
+async function reapStuckJobs(): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const staleBefore = new Date(Date.now() - JOB_LEASE_MS).toISOString();
+  const { data, error } = await supabase
+    .from("processing_jobs")
+    .update({ status: "pending", locked_at: null, run_after: nowIso, updated_at: nowIso })
+    .eq("status", "running")
+    .lt("locked_at", staleBefore)
+    .select("id, type");
+  if (error) {
+    if (!isMissingTable(error)) logger.error("stuck-job reaper failed", { err: error.message });
+    return;
+  }
+  if (data && data.length > 0) {
+    logger.warn("reaped stuck jobs", {
+      count: data.length,
+      leaseMs: JOB_LEASE_MS,
+      jobs: data.map((j) => `${j.type}:${j.id}`),
+    });
   }
 }
 
@@ -234,7 +314,9 @@ async function recoverOrphaned(): Promise<void> {
 export async function startJobRunner(): Promise<void> {
   await recoverOrphaned();
   kickRunner();
-  const timer = setInterval(kickRunner, POLL_INTERVAL_MS);
+  const timer = setInterval(() => {
+    void reapStuckJobs().then(kickRunner);
+  }, POLL_INTERVAL_MS);
   // Don't keep the event loop alive solely for the poller.
   timer.unref?.();
 }

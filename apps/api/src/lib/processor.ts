@@ -5,7 +5,6 @@
 import {
   createASRProvider,
   ASRPermanentError,
-  type ASRProvider,
   type TranscribeOptions,
   type Turn,
   SOAPNoteZod,
@@ -23,43 +22,128 @@ import {
   VISIT_SUMMARY_SYSTEM_PROMPT,
   buildRetryPrompt,
   buildTranscriptUserMessage,
+  LLMPermanentError,
+  assertSessionTransition,
+  type SessionStatus,
 } from "@gooqi/shared";
 import type { ZodTypeAny } from "zod";
 import { supabase } from "./supabase.js";
-import { callGeminiTool, classifyGeminiError } from "./gemini.js";
+import { geminiProvider } from "./geminiProvider.js";
+import { audioStorage } from "./storageProvider.js";
+import { logger } from "./logger.js";
 import { NoteFailedError } from "./toolCall.js";
 
-const AUDIO_BUCKET = "session-audio";
 const SIGNED_URL_TTL_SECONDS = 900; // 15 minutes
 
 // ─── Logging ──────────────────────────────────────────────────────────────────
+// Structured (JSON-lines) + correlation-ID-aware — see lib/logger.ts. Every
+// call site in this file gets that upgrade for free by going through these
+// two helpers rather than console.log/error directly.
 function log(sessionId: string, msg: string): void {
-  console.log(`[processor][session ${sessionId}] ${msg}`);
+  logger.info(msg, { sessionId });
 }
 function logError(sessionId: string, msg: string, err?: unknown): void {
-  console.error(`[processor][session ${sessionId}] ${msg}`, err ?? "");
+  logger.error(msg, { sessionId, err: err instanceof Error ? err.message : err });
 }
 
 // ─── Session helpers ──────────────────────────────────────────────────────────
-async function setStatus(sessionId: string, status: string): Promise<void> {
-  const { error } = await supabase
+
+/** Current status, or throws if the session row is missing. */
+async function currentStatus(sessionId: string): Promise<SessionStatus> {
+  const { data, error } = await supabase
     .from("sessions")
-    .update({ status })
-    .eq("id", sessionId);
-  if (error) throw new Error(`failed to set status ${status}: ${error.message}`);
+    .select("status")
+    .eq("id", sessionId)
+    .single();
+  if (error || !data) {
+    throw new Error(`failed to read session status: ${error?.message ?? "not found"}`);
+  }
+  return data.status as SessionStatus;
 }
 
-async function setFailure(
+/**
+ * Move a session to `to`, validated against the shared state machine
+ * (packages/shared/src/sessionStateMachine.ts) and guarded against a
+ * concurrent writer: the update is conditioned on the status still being
+ * `from` (the value we just read), so a race with another process changing
+ * it in between shows up as an explicit error instead of silently
+ * clobbering whatever that other writer did.
+ *
+ * Already being in `to` is treated as a no-op, not an error: a retried job
+ * resuming mid-pipeline (see the idempotency guard in processTranscribe)
+ * legitimately re-asserts a status it may have already reached on a prior,
+ * partially-completed attempt.
+ */
+async function setStatus(sessionId: string, to: SessionStatus): Promise<void> {
+  const from = await currentStatus(sessionId);
+  if (from === to) return;
+  assertSessionTransition(from, to);
+
+  const { error, count } = await supabase
+    .from("sessions")
+    .update({ status: to }, { count: "exact" })
+    .eq("id", sessionId)
+    .eq("status", from);
+  if (error) throw new Error(`failed to set status ${to}: ${error.message}`);
+  if (!count) {
+    throw new Error(
+      `status transition race on session ${sessionId}: expected "${from}" but it changed concurrently`,
+    );
+  }
+}
+
+/**
+ * Called by the job queue (jobs.ts) only once a job has exhausted every retry
+ * attempt — never on an attempt that's about to be retried. Derives the
+ * user-facing terminal status from wherever the session actually got stuck,
+ * rather than from the job's type: a "transcribe" job's own step 7 runs note
+ * generation inline, so it can just as easily exhaust while stuck at
+ * "generating_note" as at "transcribing" — the CURRENT status, not the job
+ * type, is the only reliable signal for which terminal state applies.
+ * A session already past this range (draft/final/already-failed) is left
+ * alone — nothing sensible to do, and most likely already resolved.
+ */
+export async function forceSessionFailureFromCurrentStatus(
   sessionId: string,
-  status: string,
   reason: string,
 ): Promise<void> {
-  const { error } = await supabase
-    .from("sessions")
-    .update({ status, failure_reason: reason })
-    .eq("id", sessionId);
-  if (error) {
-    logError(sessionId, `failed to record failure (${status})`, error.message);
+  const from = await currentStatus(sessionId);
+  const target: Partial<Record<SessionStatus, SessionStatus>> = {
+    audio_uploaded: "transcription_failed",
+    transcribing: "transcription_failed",
+    generating_note: "note_failed",
+  };
+  const to = target[from];
+  if (!to) return;
+  await setFailure(sessionId, to, reason);
+}
+
+/** Same guard as setStatus, plus records the failure reason for the doctor-visible error banner. */
+async function setFailure(
+  sessionId: string,
+  status: SessionStatus,
+  reason: string,
+): Promise<void> {
+  try {
+    const from = await currentStatus(sessionId);
+    if (from === status) return;
+    assertSessionTransition(from, status);
+    const { error, count } = await supabase
+      .from("sessions")
+      .update({ status, failure_reason: reason }, { count: "exact" })
+      .eq("id", sessionId)
+      .eq("status", from);
+    if (error || !count) {
+      logError(
+        sessionId,
+        `failed to record failure (${status})`,
+        error?.message ?? "status changed concurrently",
+      );
+    }
+  } catch (err) {
+    // A failure report must never itself throw and mask the original error —
+    // log and move on so the caller's real error is what surfaces.
+    logError(sessionId, `failed to record failure (${status})`, err);
   }
 }
 
@@ -138,10 +222,19 @@ async function generateValidated<T>(
   for (let attempt = 0; attempt < 2; attempt++) {
     let result;
     try {
-      result = await callGeminiTool({ system, tool, prompt });
+      // geminiProvider already retried transient failures (timeout/5xx/rate
+      // limit) internally with backoff, through its own circuit breaker. A
+      // permanent failure (auth, oversized input) becomes a terminal
+      // NoteFailedError here; anything else that still escapes (a transient
+      // failure that exhausted its retries, or an open circuit) is
+      // deliberately NOT caught — it propagates up so the durable job queue's
+      // own retry/backoff takes over, instead of silently becoming a
+      // dead-end the doctor has to notice and manually retry.
+      result = await geminiProvider.generateStructured({ system, tool, prompt });
     } catch (err) {
-      const failed = classifyGeminiError(err);
-      if (failed) throw failed;
+      if (err instanceof LLMPermanentError) {
+        throw new NoteFailedError(`${label}_${err.code.toLowerCase()}`);
+      }
       throw err;
     }
 
@@ -179,13 +272,13 @@ export async function processTranscribe(sessionId: string): Promise<void> {
   log(sessionId, "transcribe-audio: start");
 
   try {
-    // 1. status → transcribing
-    await setStatus(sessionId, "transcribing");
-
-    // Idempotency guard: this job is retried on transient failure (and can be
-    // retried manually), so re-running must not insert a DUPLICATE transcript.
-    // If a transcript already exists, the audio was already transcribed — skip
-    // the (expensive, non-deterministic) ASR call and resume at note generation.
+    // Idempotency guard FIRST, before any status transition. This job is
+    // retried on transient failure (and can be retried manually), so
+    // re-running must not insert a DUPLICATE transcript — and critically,
+    // must not try to re-enter "transcribing" from whatever further-along
+    // status a previous partial attempt already reached (e.g. it got as far
+    // as "generating_note" and failed there; retrying must resume at note
+    // generation, not illegally jump back to "transcribing").
     const { data: existingTranscript } = await supabase
       .from("transcripts")
       .select("id")
@@ -193,95 +286,102 @@ export async function processTranscribe(sessionId: string): Promise<void> {
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
+
+    let transcriptId: string;
     if (existingTranscript) {
       log(sessionId, "transcribe-audio: transcript already exists, resuming at note generation");
-      await setStatus(sessionId, "generating_note");
-      await processGenerateNote(sessionId, existingTranscript.id as string);
-      log(sessionId, "transcribe-audio: done (resumed)");
-      return;
-    }
+      transcriptId = existingTranscript.id as string;
+    } else {
+      // 1. status → transcribing
+      await setStatus(sessionId, "transcribing");
 
-    // 2. load session + signed URL for the audio
-    const { data: session, error: sErr } = await supabase
-      .from("sessions")
-      .select("*")
-      .eq("id", sessionId)
-      .single();
-    if (sErr || !session) {
-      throw new Error(`session not found: ${sErr?.message ?? "no row"}`);
-    }
+      // 2. load session + signed URL for the audio
+      const { data: session, error: sErr } = await supabase
+        .from("sessions")
+        .select("*")
+        .eq("id", sessionId)
+        .single();
+      if (sErr || !session) {
+        throw new Error(`session not found: ${sErr?.message ?? "no row"}`);
+      }
 
-    const audioPath = `sessions/${sessionId}/audio.webm`;
-    const { data: signed, error: urlErr } = await supabase.storage
-      .from(AUDIO_BUCKET)
-      .createSignedUrl(audioPath, SIGNED_URL_TTL_SECONDS);
-    if (urlErr || !signed?.signedUrl) {
-      throw new Error(
-        `failed to sign audio url: ${urlErr?.message ?? "no url"}`,
+      const audioPath = `sessions/${sessionId}/audio.webm`;
+      const audioUrl = await audioStorage.getSignedUrl(audioPath, SIGNED_URL_TTL_SECONDS);
+
+      // 3. transcription options
+      const options: TranscribeOptions = {
+        language: "auto",
+        speakerCount: 2,
+        maxSpeakers: 3,
+        audioFormat: "webm",
+        scriptOutput: "roman",
+        noiseReduction: true,
+      };
+
+      // 4. transcribe using ASR provider configured in env
+      const providerName = process.env.ASR_PROVIDER ?? "mock";
+      const provider = createASRProvider(providerName);
+      const result = await provider.transcribe(audioUrl, options);
+      log(
+        sessionId,
+        `transcribed via ${result.providerName}: ${result.turns.length} turns, ${result.durationMs}ms`,
       );
-    }
-    const audioUrl = signed.signedUrl;
 
-    // 3. transcription options
-    const options: TranscribeOptions = {
-      language: "auto",
-      speakerCount: 2,
-      maxSpeakers: 3,
-      audioFormat: "webm",
-      scriptOutput: "roman",
-      noiseReduction: true,
-    };
+      // 5. persist transcript row
+      const { data: transcript, error: tErr } = await supabase
+        .from("transcripts")
+        .insert({
+          session_id: sessionId,
+          version: "ai_generated",
+          edit_number: 1,
+          turns: result.turns,
+          raw_provider_response: result.rawProviderResponse,
+          language_detected: result.languageDetected,
+          overall_confidence: result.overallConfidence,
+        })
+        .select("id")
+        .single();
+      if (tErr || !transcript) {
+        throw new Error(`failed to insert transcript: ${tErr?.message}`);
+      }
 
-    // 4. transcribe using ASR provider configured in env
-    const providerName = process.env.ASR_PROVIDER ?? "mock";
-    const provider = createASRProvider(providerName);
-    const result = await provider.transcribe(audioUrl, options);
-    log(
-      sessionId,
-      `transcribed via ${result.providerName}: ${result.turns.length} turns, ${result.durationMs}ms`,
-    );
-
-    // 5. persist transcript row
-    const { data: transcript, error: tErr } = await supabase
-      .from("transcripts")
-      .insert({
-        session_id: sessionId,
-        version: "ai_generated",
-        edit_number: 1,
-        turns: result.turns,
-        raw_provider_response: result.rawProviderResponse,
-        language_detected: result.languageDetected,
-        overall_confidence: result.overallConfidence,
-      })
-      .select("id")
-      .single();
-    if (tErr || !transcript) {
-      throw new Error(`failed to insert transcript: ${tErr?.message}`);
+      const { error: updErr } = await supabase
+        .from("sessions")
+        .update({
+          asr_provider: result.providerName,
+          audio_duration_ms: result.durationMs,
+        })
+        .eq("id", sessionId);
+      if (updErr) {
+        throw new Error(`failed to update session asr meta: ${updErr.message}`);
+      }
+      transcriptId = transcript.id as string;
     }
 
-    const { error: updErr } = await supabase
-      .from("sessions")
-      .update({
-        asr_provider: result.providerName,
-        audio_duration_ms: result.durationMs,
-      })
-      .eq("id", sessionId);
-    if (updErr) {
-      throw new Error(`failed to update session asr meta: ${updErr.message}`);
-    }
-
-    // 6. status → generating_note
+    // 6. status → generating_note (a no-op if a prior attempt already got this far)
     await setStatus(sessionId, "generating_note");
 
     // 7. run note generation directly in-process
-    await processGenerateNote(sessionId, transcript.id);
+    await processGenerateNote(sessionId, transcriptId);
 
     log(sessionId, "transcribe-audio: done, note job completed successfully");
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     logError(sessionId, "transcribe-audio: failed", reason);
-    await setFailure(sessionId, "transcription_failed", reason);
-    if (err instanceof ASRPermanentError) return;
+    if (err instanceof ASRPermanentError) {
+      // Genuinely non-retryable (bad audio, auth failure) — mark it now and
+      // stop; retrying would waste 3 job attempts on something that can't
+      // succeed.
+      await setFailure(sessionId, "transcription_failed", reason);
+      return;
+    }
+    // Everything else (a transient ASR failure that exhausted its own
+    // retries, or an error propagating from note generation) is NOT marked
+    // as a terminal failure here — that would stamp "transcription_failed"
+    // on every attempt, including ones the job queue is about to retry
+    // automatically. The session is only forced into a terminal status once
+    // the queue actually exhausts retries — see forceSessionFailureFromCurrentStatus,
+    // called from jobs.ts's settle().
     throw err;
   }
 }
@@ -422,7 +522,14 @@ export async function processGenerateNote(
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     logError(sessionId, "generate-note: failed", reason);
-    await setFailure(sessionId, "note_failed", reason);
+    // Deliberately NOT setFailure(note_failed) here: everything that reaches
+    // this outer catch (a transcript/session load failure, a clinical_notes
+    // insert failure, or an LLMTransientError that escaped the SOAP call
+    // after exhausting its own retries) is something a retry can plausibly
+    // fix. Marking note_failed on every attempt would stamp a scary terminal
+    // status on a session the queue is about to quietly retry. The session
+    // is only forced into note_failed once the queue truly exhausts its
+    // attempts — see forceSessionFailureFromCurrentStatus in jobs.ts.
     throw err;
   }
 }

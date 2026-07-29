@@ -6,7 +6,8 @@
  * left intact (its FKs were dropped in migration 0014) so the consent audit
  * trail survives deletion of the clinical data.
  */
-import { supabase, AUDIO_BUCKET } from "./supabase.js";
+import { supabase } from "./supabase.js";
+import { audioStorage } from "./storageProvider.js";
 import { HttpError } from "../middleware/error.js";
 
 /** Collect every Storage object path we created for a session. */
@@ -31,62 +32,57 @@ async function sessionStoragePaths(
  * Permanently delete all audio for a session (Storage objects + chunk rows),
  * clearing audio_url and stamping audio_purged_at. The transcript and clinical
  * note are kept — this is the DPDP "erase recording" action, not a full delete.
+ *
+ * DB rows are deleted first, via the `erase_session_audio` Postgres function
+ * (0018) — a single function call is one atomic transaction, so a failure
+ * partway through can't leave the chunk rows gone but audio_url still set (or
+ * vice versa). Storage objects are removed second precisely because that
+ * step is best-effort: if it fails, the DB has already reached its correct
+ * end state and only a harmless orphaned blob remains, rather than the
+ * reverse (storage gone but DB rows claiming audio still exists).
  */
 export async function eraseSessionAudio(
   sessionId: string,
   audioUrl: string | null,
 ): Promise<void> {
+  // Must run BEFORE the RPC: it reads storage_path off the audio_chunks rows
+  // the RPC is about to delete.
   const paths = await sessionStoragePaths(sessionId, audioUrl);
-  if (paths.length > 0) {
-    const { error } = await supabase.storage.from(AUDIO_BUCKET).remove(paths);
-    // Missing objects are not fatal — the goal state is "no audio".
-    if (error) console.warn("[deletion] storage remove (erase):", error.message);
-  }
-  await supabase.from("audio_chunks").delete().eq("session_id", sessionId);
 
-  const { error: uErr } = await supabase
-    .from("sessions")
-    .update({ audio_url: null, audio_purged_at: new Date().toISOString() })
-    .eq("id", sessionId);
-  if (uErr) {
-    throw new HttpError(500, `Failed to erase audio: ${uErr.message}`);
+  const { error: rpcErr } = await supabase.rpc("erase_session_audio", {
+    p_session_id: sessionId,
+  });
+  if (rpcErr) {
+    throw new HttpError(500, `Failed to erase audio: ${rpcErr.message}`);
   }
+
+  // audioStorage.remove() is best-effort by contract — a missing object
+  // must not block whatever DB cleanup already completed above.
+  await audioStorage.remove(paths);
 }
 
 /**
  * Permanently delete a session and every dependent record (audio, transcripts,
  * clinical notes, prescriptions, visit summary). consent_log is intentionally
  * preserved. Safe to call for a session in any status.
+ *
+ * Same ordering rationale as eraseSessionAudio: the atomic RPC (0018) runs
+ * first so the five-plus-table cascade either fully commits or fully rolls
+ * back, then storage cleanup runs best-effort against a DB that has already
+ * durably forgotten this session either way.
  */
 export async function deleteSessionCascade(
   sessionId: string,
   audioUrl: string | null,
 ): Promise<void> {
-  // 1. Storage objects (best-effort — a missing object must not block the row delete).
   const paths = await sessionStoragePaths(sessionId, audioUrl);
-  if (paths.length > 0) {
-    const { error } = await supabase.storage.from(AUDIO_BUCKET).remove(paths);
-    if (error) console.warn("[deletion] storage remove (delete):", error.message);
+
+  const { error: rpcErr } = await supabase.rpc("delete_session_cascade", {
+    p_session_id: sessionId,
+  });
+  if (rpcErr) {
+    throw new HttpError(500, `Failed to delete session: ${rpcErr.message}`);
   }
 
-  // 2. Child rows, in FK-safe order.
-  const children = [
-    "prescriptions",
-    "clinical_notes",
-    "transcripts",
-    "audio_chunks",
-    "visit_summaries",
-  ] as const;
-  for (const table of children) {
-    const { error } = await supabase.from(table).delete().eq("session_id", sessionId);
-    if (error) {
-      throw new HttpError(500, `Failed to delete ${table}: ${error.message}`);
-    }
-  }
-
-  // 3. The session itself.
-  const { error: sErr } = await supabase.from("sessions").delete().eq("id", sessionId);
-  if (sErr) {
-    throw new HttpError(500, `Failed to delete session: ${sErr.message}`);
-  }
+  await audioStorage.remove(paths);
 }
