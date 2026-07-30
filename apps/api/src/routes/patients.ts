@@ -8,7 +8,8 @@
 import { Router, type Request } from "express";
 import type { Patient } from "@gooqi/shared";
 import { supabase } from "../lib/supabase.js";
-import { deleteSessionCascade } from "../lib/deletion.js";
+import { deletePatientCascade } from "../lib/deletion.js";
+import { invalidateAnalyticsCache } from "./analytics.js";
 import { getLatestNotesBySession } from "./sessions.js";
 import { requireAuth } from "../middleware/auth.js";
 import { asyncHandler, HttpError } from "../middleware/error.js";
@@ -204,8 +205,10 @@ patientsRouter.delete(
   asyncHandler(async (req, res) => {
     const patient = await getOwnedPatient(req, req.params.id!); // ownership gate
 
-    // Cascade-delete every session for this patient (and its clinical data),
-    // then the patient row. consent_log rows are preserved (0014).
+    // Need storage paths before the RPC deletes the audio_chunks rows they
+    // live in. The RPC (delete_patient_cascade, 0019) then removes every
+    // session and the patient row itself in one atomic transaction —
+    // consent_log rows are preserved (0014).
     const { data: sessions, error } = await supabase
       .from("sessions")
       .select("id, audio_url")
@@ -214,22 +217,20 @@ patientsRouter.delete(
     if (error) {
       throw new HttpError(500, `Failed to read patient sessions: ${error.message}`);
     }
-
-    for (const s of sessions ?? []) {
+    const sessionAudio = (sessions ?? []).map((s) => {
       const row = s as { id: string; audio_url: string | null };
-      await deleteSessionCascade(row.id, row.audio_url);
-    }
+      return { sessionId: row.id, audioUrl: row.audio_url };
+    });
 
-    const { error: delErr } = await supabase
-      .from("patients")
-      .delete()
-      .eq("id", patient.id)
-      .eq("doctor_id", req.doctorId!); // defence-in-depth
-    if (delErr) {
-      throw new HttpError(500, `Failed to delete patient: ${delErr.message}`);
-    }
+    await deletePatientCascade(
+      patient.id,
+      req.doctorId!,
+      sessionAudio,
+      "doctor-requested delete",
+    );
+    await invalidateAnalyticsCache(req.doctorId!);
 
-    res.json({ deleted: true, id: patient.id, sessions_deleted: sessions?.length ?? 0 });
+    res.json({ deleted: true, id: patient.id, sessions_deleted: sessionAudio.length });
   }),
 );
 
