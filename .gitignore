@@ -58,3 +58,15 @@ mockaudios/
 
 # backup exports (scripts/backup.mjs) — contain real patient data, never commit
 /backups/
+
+# Local Claude Code tool config — machine-specific, may contain permission
+# allowlists from unrelated sessions/projects; never belongs in this repo.
+/.claude/
+
+# Unrelated personal reference material accidentally swept into a commit —
+# not part of this project.
+/claudeguide/
+
+# Generated PWA service worker (built by serwist from src/app/sw.ts at build
+# time) — a build artifact, not source.
+apps/web/public/sw.js
