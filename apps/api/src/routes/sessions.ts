@@ -20,6 +20,7 @@ import {
 import { supabase } from "../lib/supabase.js";
 import { audioStorage } from "../lib/storageProvider.js";
 import { deleteSessionCascade, eraseSessionAudio } from "../lib/deletion.js";
+import { invalidateAnalyticsCache } from "./analytics.js";
 import {
   enqueueTranscription,
   enqueueSummary,
@@ -328,7 +329,8 @@ sessionsRouter.delete(
   "/sessions/:id",
   asyncHandler(async (req, res) => {
     const session = await getOwnedSession(req, req.params.id!);
-    await deleteSessionCascade(session.id, session.audio_url);
+    await deleteSessionCascade(session.id, session.audio_url, req.doctorId!, "doctor-requested delete");
+    await invalidateAnalyticsCache(req.doctorId!);
     res.json({ deleted: true, id: session.id });
   }),
 );
@@ -340,7 +342,7 @@ sessionsRouter.post(
   "/sessions/:id/erase-audio",
   asyncHandler(async (req, res) => {
     const session = await getOwnedSession(req, req.params.id!);
-    await eraseSessionAudio(session.id, session.audio_url);
+    await eraseSessionAudio(session.id, session.audio_url, req.doctorId!, "doctor-requested DPDP erasure");
     res.json({ erased: true, id: session.id });
   }),
 );
