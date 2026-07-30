@@ -101,7 +101,7 @@ scripts/
 docs/                This knowledge base
 ```
 
-> **Documentation debt note:** the top-level `README.md` still describes an *earlier* architecture (`apps/worker`, BullMQ, Redis, Railway deployment). That migration happened (commit `30a4a9a "feat: migrate backend to in-process async tasks for Render free tier (no Redis/Worker)"`) but the README was never updated. `apps/worker/` is now an empty directory. **This documentation set (`docs/`) reflects verified current code, not the stale README.** Treat any conflict between `README.md` and `docs/` as: `docs/` wins. (Tracked as a fix — see [OPERATIONS.md](./OPERATIONS.md).)
+> **Documentation debt note (fixed):** the top-level `README.md` used to describe an *earlier* architecture (`apps/worker`, BullMQ, Redis, Railway deployment) from before a migration to the current in-process, Postgres-backed job queue (commit `30a4a9a`). It's been corrected as part of this documentation pass. `apps/worker/` remains an empty directory — a harmless leftover, not a bug. See [OPERATIONS.md §8](./OPERATIONS.md) for the full documentation-debt log.
 
 ## 8. Architecture overview (one paragraph — full detail in ARCHITECTURE.md)
 
