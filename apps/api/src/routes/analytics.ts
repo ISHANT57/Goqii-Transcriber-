@@ -25,6 +25,15 @@ const TOP_N = 5;
 const CACHE_TTL_MS = 60_000;
 const analyticsCache = new InMemoryCacheProvider();
 
+/**
+ * Call after any mutation that changes a doctor's session/note/prescription
+ * counts (session delete, patient delete) — otherwise a deleted session can
+ * still show up in analytics for up to CACHE_TTL_MS.
+ */
+export async function invalidateAnalyticsCache(doctorId: string): Promise<void> {
+  await analyticsCache.delete(`analytics:${doctorId}`);
+}
+
 export interface AnalyticsPayload {
   visitsByWeek: { week: string; count: number }[];
   topDiagnoses: { label: string; count: number }[];

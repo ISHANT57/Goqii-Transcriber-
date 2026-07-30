@@ -34,7 +34,7 @@ async function sessionStoragePaths(
  * note are kept — this is the DPDP "erase recording" action, not a full delete.
  *
  * DB rows are deleted first, via the `erase_session_audio` Postgres function
- * (0018) — a single function call is one atomic transaction, so a failure
+ * (0018/0019) — a single function call is one atomic transaction, so a failure
  * partway through can't leave the chunk rows gone but audio_url still set (or
  * vice versa). Storage objects are removed second precisely because that
  * step is best-effort: if it fails, the DB has already reached its correct
@@ -44,6 +44,8 @@ async function sessionStoragePaths(
 export async function eraseSessionAudio(
   sessionId: string,
   audioUrl: string | null,
+  doctorId: string,
+  reason?: string,
 ): Promise<void> {
   // Must run BEFORE the RPC: it reads storage_path off the audio_chunks rows
   // the RPC is about to delete.
@@ -51,6 +53,8 @@ export async function eraseSessionAudio(
 
   const { error: rpcErr } = await supabase.rpc("erase_session_audio", {
     p_session_id: sessionId,
+    p_doctor_id: doctorId,
+    p_reason: reason ?? null,
   });
   if (rpcErr) {
     throw new HttpError(500, `Failed to erase audio: ${rpcErr.message}`);
@@ -66,7 +70,7 @@ export async function eraseSessionAudio(
  * clinical notes, prescriptions, visit summary). consent_log is intentionally
  * preserved. Safe to call for a session in any status.
  *
- * Same ordering rationale as eraseSessionAudio: the atomic RPC (0018) runs
+ * Same ordering rationale as eraseSessionAudio: the atomic RPC (0018/0019) runs
  * first so the five-plus-table cascade either fully commits or fully rolls
  * back, then storage cleanup runs best-effort against a DB that has already
  * durably forgotten this session either way.
@@ -74,14 +78,50 @@ export async function eraseSessionAudio(
 export async function deleteSessionCascade(
   sessionId: string,
   audioUrl: string | null,
+  doctorId: string,
+  reason?: string,
 ): Promise<void> {
   const paths = await sessionStoragePaths(sessionId, audioUrl);
 
   const { error: rpcErr } = await supabase.rpc("delete_session_cascade", {
     p_session_id: sessionId,
+    p_doctor_id: doctorId,
+    p_reason: reason ?? null,
   });
   if (rpcErr) {
     throw new HttpError(500, `Failed to delete session: ${rpcErr.message}`);
+  }
+
+  await audioStorage.remove(paths);
+}
+
+/**
+ * Permanently delete a patient and every session/dependent record beneath it,
+ * in one atomic transaction (`delete_patient_cascade`, 0019) — replaces the
+ * previous per-session loop of separate transactions, which could leave a
+ * patient with some sessions deleted and others not if it failed partway
+ * through. Storage cleanup for each session's audio still runs client-side
+ * afterward, same best-effort rationale as the other two functions here.
+ */
+export async function deletePatientCascade(
+  patientId: string,
+  doctorId: string,
+  sessionAudio: { sessionId: string; audioUrl: string | null }[],
+  reason?: string,
+): Promise<void> {
+  const paths = (
+    await Promise.all(
+      sessionAudio.map((s) => sessionStoragePaths(s.sessionId, s.audioUrl)),
+    )
+  ).flat();
+
+  const { error: rpcErr } = await supabase.rpc("delete_patient_cascade", {
+    p_patient_id: patientId,
+    p_doctor_id: doctorId,
+    p_reason: reason ?? null,
+  });
+  if (rpcErr) {
+    throw new HttpError(500, `Failed to delete patient: ${rpcErr.message}`);
   }
 
   await audioStorage.remove(paths);
