@@ -84,7 +84,7 @@ Checks: required env vars present, Supabase reachable (and schema applied — hi
 
 | Issue | File | Status |
 |---|---|---|
-| Describes a removed `apps/worker` + BullMQ + Redis + Railway architecture | `README.md` | **Not yet fixed** — flagged here and in [PROJECT_OVERVIEW.md](./PROJECT_OVERVIEW.md); `docs/` is the accurate source until this is corrected |
+| Described a removed `apps/worker` + BullMQ + Redis + Railway architecture | `README.md` | **Fixed** during this documentation pass |
 | `REDIS_URL` referenced as required | `scripts/preflight.mjs`, `.env.example` | **Fixed** during this pass |
 | Fabricated hospital partnerships, fake testimonials, false ISO 27001 claim | `apps/web/src/app/page.tsx` | **Fixed** during this pass — see [LEARNING_JOURNEY.md](./LEARNING_JOURNEY.md) |
 
