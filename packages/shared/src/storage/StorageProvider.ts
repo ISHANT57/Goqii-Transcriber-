@@ -17,6 +17,13 @@
 export interface StorageProvider {
   /** Upload/overwrite an object. */
   upload(path: string, data: Buffer, contentType: string): Promise<void>;
+  /**
+   * Upload/overwrite an object from a readable stream, without buffering the
+   * whole body in memory first. Used for assembling large objects (e.g. a
+   * 60-minute session recording) from many smaller pieces piped through as
+   * they're read, instead of one giant in-process Buffer.
+   */
+  uploadStream(path: string, data: NodeJS.ReadableStream, contentType: string): Promise<void>;
   /** Download an object's full contents. */
   download(path: string): Promise<Buffer>;
   /** Best-effort removal — implementations should not throw on an already-missing object. */

@@ -59,6 +59,10 @@ mockaudios/
 # backup exports (scripts/backup.mjs) — contain real patient data, never commit
 /backups/
 
+# local full-project archive (generate_archive.ps1) — 100MB+, exceeds
+# GitHub's per-blob limit and doesn't belong in history anyway
+/project_archive.zip
+
 # Local Claude Code tool config — machine-specific, may contain permission
 # allowlists from unrelated sessions/projects; never belongs in this repo.
 /.claude/

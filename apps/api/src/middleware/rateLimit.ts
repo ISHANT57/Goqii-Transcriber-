@@ -22,13 +22,18 @@
  * rate limiter's bucketing decided). This lets per-doctor keying work even
  * though the limiter middleware runs before requireAuth in the chain.
  *
- * EVOLUTION TO PRODUCTION: express-rate-limit's default store is in-memory,
- * scoped to one process — correct for one Render instance. Multiple
- * instances would need a shared store (the library ships a Redis store)
- * so limits are enforced across all of them, not per-instance.
+ * DISTRIBUTED STORE: express-rate-limit's default store is in-memory, scoped
+ * to one process — fine for a single Render instance, but each instance in a
+ * multi-instance deploy would enforce its own separate budget instead of one
+ * shared across all of them. When UPSTASH_REDIS_REST_URL is set (Upstash's
+ * free tier), limits are enforced via @upstash/ratelimit against shared
+ * Redis instead; unset, it falls back to the in-memory store below so local
+ * dev and single-instance deploys need no extra setup.
  */
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
-import type { Request } from "express";
+import { Ratelimit } from "@upstash/ratelimit";
+import { Redis } from "@upstash/redis";
+import type { NextFunction, Request, RequestHandler, Response } from "express";
 
 /** Exported for testing. */
 export function doctorOrIpKey(req: Request): string {
@@ -58,22 +63,63 @@ export function doctorOrIpKey(req: Request): string {
   return `ip:${ipKeyGenerator(req.ip ?? "unknown")}`;
 }
 
+/**
+ * Shared Upstash Redis client, built once from env — undefined when
+ * UPSTASH_REDIS_REST_URL isn't set, which is the signal every limiter below
+ * uses to fall back to the in-memory store.
+ */
+const upstashRedis = process.env.UPSTASH_REDIS_REST_URL
+  ? Redis.fromEnv()
+  : undefined;
+
+/** Build an Upstash-backed limiter middleware for a given window/budget. */
+function upstashLimiter(
+  redis: Redis,
+  name: string,
+  windowSeconds: number,
+  max: number,
+  message: string,
+): RequestHandler {
+  const limiter = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(max, `${windowSeconds} s`),
+    prefix: `gooqi-ratelimit:${name}`,
+  });
+  return (req: Request, res: Response, next: NextFunction) => {
+    limiter
+      .limit(doctorOrIpKey(req))
+      .then(({ success, limit, remaining, reset }) => {
+        res.setHeader("RateLimit-Limit", String(limit));
+        res.setHeader("RateLimit-Remaining", String(remaining));
+        res.setHeader("RateLimit-Reset", String(reset));
+        if (!success) {
+          res.status(429).json({ error: message });
+          return;
+        }
+        next();
+      })
+      .catch(next);
+  };
+}
+
+/** In-memory fallback limiter — same shape express-rate-limit has always used. */
+function memoryLimiter(windowMs: number, max: number, message: string): RequestHandler {
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: doctorOrIpKey,
+    message: { error: message },
+  });
+}
+
 /** General traffic: status polling, autosave, reads. */
-export const apiLimiter = rateLimit({
-  windowMs: 60_000,
-  max: 600,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: doctorOrIpKey,
-  message: { error: "Too many requests, please slow down." },
-});
+export const apiLimiter: RequestHandler = upstashRedis
+  ? upstashLimiter(upstashRedis, "api", 60, 600, "Too many requests, please slow down.")
+  : memoryLimiter(60_000, 600, "Too many requests, please slow down.");
 
 /** Endpoints that enqueue a billed ASR/LLM call (finalise-audio, retry, signoff, summary regenerate). */
-export const aiLimiter = rateLimit({
-  windowMs: 60_000,
-  max: 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: doctorOrIpKey,
-  message: { error: "Too many AI-processing requests, please slow down." },
-});
+export const aiLimiter: RequestHandler = upstashRedis
+  ? upstashLimiter(upstashRedis, "ai", 60, 20, "Too many AI-processing requests, please slow down.")
+  : memoryLimiter(60_000, 20, "Too many AI-processing requests, please slow down.");
