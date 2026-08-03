@@ -105,7 +105,11 @@ const listenPort = config.PORT ?? config.API_PORT;
 
 app.listen(listenPort, "0.0.0.0", () => {
   logger.info("api listening", { port: listenPort, webOrigin: config.WEB_ORIGIN });
-  // Recover orphaned jobs and begin draining the durable queue. Non-fatal if it
-  // fails (e.g. table not yet migrated) — enqueue falls back to in-process.
-  startJobRunner().catch((err) => logger.error("job runner failed to start", { err: String(err) }));
+  if (config.ENABLE_JOB_RUNNER) {
+    // Recover orphaned jobs and begin draining the durable queue. Non-fatal if
+    // it fails (e.g. table not yet migrated) — enqueue falls back to in-process.
+    startJobRunner().catch((err) => logger.error("job runner failed to start", { err: String(err) }));
+  } else {
+    logger.info("job runner disabled (ENABLE_JOB_RUNNER=false) — expecting a separate worker process (start:worker)");
+  }
 });

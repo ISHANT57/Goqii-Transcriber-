@@ -46,6 +46,14 @@ export const envSchema = z.object({
   WEB_ORIGIN: z.string().min(1).default("http://localhost:3000"),
   API_PORT: z.coerce.number().int().positive().default(4000),
   PORT: z.coerce.number().int().positive().optional(),
+  // Lets the API server skip starting the in-process job runner when it's
+  // deployed as a decoupled API-only service and a separate `worker.ts`
+  // process (start:worker) drains the queue instead. Defaults to true so a
+  // single-process deploy (the common case) keeps working unchanged.
+  ENABLE_JOB_RUNNER: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
   // Provider-specific keys are validated conditionally below, not here —
   // they're only required for the provider actually selected.
   SARVAM_API_KEY: z.string().optional(),

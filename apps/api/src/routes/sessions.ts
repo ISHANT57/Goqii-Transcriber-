@@ -4,6 +4,7 @@
  * All routes require auth (requireAuth) and enforce doctor ownership in code,
  * because the service-role Supabase client bypasses RLS.
  */
+import { Readable } from "node:stream";
 import { Router, type Request } from "express";
 import multer from "multer";
 import { z } from "zod";
@@ -414,6 +415,26 @@ async function getAcknowledgedIndices(sessionId: string): Promise<number[]> {
   return (data ?? []).map((r) => r.chunk_index as number);
 }
 
+/**
+ * Yield each chunk's bytes in order, downloading the next one only as the
+ * consumer (the upload stream) asks for more — never more than one chunk's
+ * buffer resident at a time, regardless of how many chunks the session has.
+ */
+async function* downloadChunksInOrder(
+  chunks: { chunk_index: number; storage_path: string }[],
+): AsyncGenerator<Buffer> {
+  for (const chunk of chunks) {
+    try {
+      yield await audioStorage.download(chunk.storage_path);
+    } catch (err) {
+      throw new HttpError(
+        500,
+        `Failed to download chunk ${chunk.chunk_index}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* POST /api/sessions/:id/finalise-audio — assemble + enqueue transcription.    */
 /* -------------------------------------------------------------------------- */
@@ -452,30 +473,19 @@ sessionsRouter.post(
       });
     }
 
-    // Download all chunks concurrently, then byte-concatenate IN ORDER.
-    // (`chunks` is already sorted ascending, and Promise.all preserves order,
-    // so the assembled buffer is deterministic.) Byte-concat is valid for a
-    // single MediaRecorder WebM/Opus stream split across timeslices (no ffmpeg
-    // available in this environment). Parallelising turns N serial storage
-    // round-trips into one wall-clock round-trip.
-    const buffers = await Promise.all(
-      chunks.map(async (chunk) => {
-        try {
-          return await audioStorage.download(chunk.storage_path as string);
-        } catch (err) {
-          throw new HttpError(
-            500,
-            `Failed to download chunk ${chunk.chunk_index}: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      }),
-    );
-    const assembled = Buffer.concat(buffers);
-
+    // Stream chunks IN ORDER straight into the assembled-object upload,
+    // downloading one at a time instead of holding every chunk (and then a
+    // second, fully-concatenated copy) in memory at once. A 60-minute
+    // recording at 32kbps is only ~14MB, but on a free-tier instance even
+    // that duplicated in a handful of concurrent finalise requests adds up —
+    // this bounds per-request memory to ~1 chunk regardless of session
+    // length. Byte-concat-via-stream is valid for a single MediaRecorder
+    // WebM/Opus stream split across timeslices (no ffmpeg available here).
     const audioPath = `sessions/${session.id}/audio.webm`;
     try {
-      await audioStorage.upload(audioPath, assembled, "audio/webm");
+      await audioStorage.uploadStream(audioPath, Readable.from(downloadChunksInOrder(chunks)), "audio/webm");
     } catch (err) {
+      if (err instanceof HttpError) throw err; // a specific "failed to download chunk N" from the generator
       throw new HttpError(500, `Failed to upload assembled audio: ${err instanceof Error ? err.message : String(err)}`);
     }
 
