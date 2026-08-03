@@ -26,6 +26,7 @@ import {
   enqueueTranscription,
   enqueueSummary,
   enqueueNoteGeneration,
+  enqueueRetryExtraction,
 } from "../lib/queue.js";
 import { requireAuth } from "../middleware/auth.js";
 import { aiLimiter } from "../middleware/rateLimit.js";
@@ -641,6 +642,25 @@ sessionsRouter.post(
         );
       }
       return res.json({ status: "generating_note" });
+    }
+
+    // A note fully generated but with a prescriptions/vitals sub-step that
+    // failed (most commonly a transient LLM-provider rate limit) — status
+    // never left "draft" for this, so it needs its own check rather than
+    // falling out of the two status-based branches above. Re-derives the raw
+    // text from the already-saved note; doesn't re-run the SOAP call.
+    if (
+      session.status === "draft" &&
+      session.failure_reason &&
+      (session.failure_reason.includes("prescriptions_extraction_failed") ||
+        session.failure_reason.includes("vitals_extraction_failed"))
+    ) {
+      try {
+        await enqueueRetryExtraction(session.id);
+      } catch (err) {
+        throw new HttpError(503, `Could not enqueue extraction retry: ${(err as Error).message}`);
+      }
+      return res.json({ status: "draft" });
     }
 
     throw new HttpError(

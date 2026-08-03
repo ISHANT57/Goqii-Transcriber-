@@ -14,6 +14,7 @@ import {
   processTranscribe,
   processGenerateNote,
   processGenerateSummary,
+  processRetryExtraction,
 } from "./processor.js";
 
 /** Run a processor in the background, fire-and-forget (legacy fallback). */
@@ -69,4 +70,9 @@ export async function enqueueSummary(sessionId: string): Promise<void> {
   await enqueueOrRun("generate_summary", sessionId, {}, () =>
     processGenerateSummary(sessionId),
   );
+}
+
+/** Enqueue a re-attempt of a failed prescriptions/vitals extraction (session stays in draft). */
+export async function enqueueRetryExtraction(sessionId: string): Promise<void> {
+  await enqueueOrRun("retry_extraction", sessionId, {}, () => processRetryExtraction(sessionId));
 }
