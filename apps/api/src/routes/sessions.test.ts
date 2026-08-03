@@ -43,6 +43,7 @@ vi.mock("../lib/queue.js", () => ({
   enqueueTranscription: vi.fn().mockResolvedValue(undefined),
   enqueueSummary: vi.fn().mockResolvedValue(undefined),
   enqueueNoteGeneration: vi.fn().mockResolvedValue(undefined),
+  enqueueRetryExtraction: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../middleware/auth.js", () => ({
@@ -61,7 +62,7 @@ const { sessionsRouter } = await import("./sessions.js");
 // declared export — cast to what vi.mock actually substitutes at runtime.
 const supabase = (await import("../lib/supabase.js")).supabase as unknown as FakeSupabase;
 const { audioStorage } = await import("../lib/storageProvider.js");
-const { enqueueTranscription, enqueueNoteGeneration } = await import("../lib/queue.js");
+const { enqueueTranscription, enqueueNoteGeneration, enqueueRetryExtraction } = await import("../lib/queue.js");
 
 function buildApp() {
   const app = express();
@@ -243,6 +244,36 @@ describe("POST /api/sessions/:id/retry", () => {
     const res = await request(app).post("/api/sessions/session-1/retry").send({});
 
     expect(res.status).toBe(409);
+  });
+
+  it("re-enqueues extraction for a draft session with a failed prescriptions sub-step", async () => {
+    supabase.queue("sessions", {
+      data: {
+        id: "session-1",
+        doctor_id: TEST_DOCTOR_ID,
+        status: "draft",
+        failure_reason: "prescriptions_extraction_failed: 429 quota exceeded",
+      },
+      error: null,
+    });
+
+    const res = await request(app).post("/api/sessions/session-1/retry").send({});
+
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("draft");
+    expect(enqueueRetryExtraction).toHaveBeenCalledWith("session-1");
+  });
+
+  it("409s a draft session with no failure_reason (nothing to retry)", async () => {
+    supabase.queue("sessions", {
+      data: { id: "session-1", doctor_id: TEST_DOCTOR_ID, status: "draft", failure_reason: null },
+      error: null,
+    });
+
+    const res = await request(app).post("/api/sessions/session-1/retry").send({});
+
+    expect(res.status).toBe(409);
+    expect(enqueueRetryExtraction).not.toHaveBeenCalled();
   });
 });
 
