@@ -1,12 +1,15 @@
-name: Manual DB backup
+name: DB backup
 
-# workflow_dispatch ONLY — deliberately not on a schedule. This repo has no
-# SUPABASE_SERVICE_ROLE_KEY secret configured yet; add it (Settings → Secrets
-# and variables → Actions) before this can run, and switch to a `schedule:`
-# trigger yourself once you want it automatic. See scripts/backup.mjs for why
-# a scripted export (not a paid platform's PITR) is the right scope here.
+# Runs daily plus on-demand. Needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
+# configured as repo secrets (Settings → Secrets and variables → Actions) —
+# without them, the "Export tables" step below fails fast rather than
+# silently skipping. See scripts/backup.mjs for why a scripted export (not a
+# paid platform's PITR) is the right scope here.
 on:
   workflow_dispatch: {}
+  schedule:
+    # 02:00 UTC daily — low-traffic hour, no particular reason beyond that.
+    - cron: "0 2 * * *"
 
 jobs:
   backup:

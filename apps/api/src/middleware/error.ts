@@ -1,26 +1,17 @@
 /**
  * Async handler wrapper + central error middleware.
  *
- * Sentry is wired here (rather than a separate instrument.ts) since this is
- * the one place every uncaught exception already flows through. Sentry.init
- * with no/empty SENTRY_DSN is a documented no-op — captureException calls
- * become harmless — so this needs no extra guard beyond not crashing when the
- * env var is unset, which is the SDK's own default behaviour.
+ * Sentry init lives in lib/sentry.ts (shared with worker.ts, since job
+ * processing runs in a separate process from the HTTP path this file
+ * covers) — this module just captures into it, the one place every
+ * uncaught HTTP-path exception already flows through.
  */
 import type { NextFunction, Request, Response, RequestHandler } from "express";
 import { MulterError } from "multer";
-import * as Sentry from "@sentry/node";
+import { Sentry, initSentry } from "../lib/sentry.js";
 import { getCorrelationId } from "../lib/logger.js";
 
-if (process.env.SENTRY_DSN) {
-  Sentry.init({
-    dsn: process.env.SENTRY_DSN,
-    environment: process.env.NODE_ENV ?? "development",
-    // Perf tracing (HTTP/Express spans) — 10% sampling keeps this free-tier
-    // friendly (Sentry's free plan has a monthly transaction cap).
-    tracesSampleRate: 0.1,
-  });
-}
+initSentry();
 
 /** A typed HTTP error carrying a status code and optional extra payload. */
 export class HttpError extends Error {

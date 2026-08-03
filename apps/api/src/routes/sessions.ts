@@ -306,20 +306,25 @@ sessionsRouter.patch(
       );
     }
 
+    // No .single() here deliberately: with .single(), a concurrent update that
+    // matches zero rows (the exact race this guards against) makes PostgREST
+    // return an error (PGRST116, "no rows returned") — which the `error`
+    // check below would catch FIRST, always reporting a generic 500 and never
+    // reaching the `count` check this 409 branch depends on. Reading back an
+    // array lets a real DB error and "zero rows matched" be told apart.
     const { data, error, count } = await supabase
       .from("sessions")
       .update({ status: "abandoned" }, { count: "exact" })
       .eq("id", session.id)
       .eq("status", session.status)
-      .select("*")
-      .single();
-    if (error || !data) {
-      throw new HttpError(500, `Failed to update session: ${error?.message}`);
+      .select("*");
+    if (error) {
+      throw new HttpError(500, `Failed to update session: ${error.message}`);
     }
-    if (!count) {
+    if (!count || !data || data.length === 0) {
       throw new HttpError(409, "Session status changed concurrently — reload and try again");
     }
-    res.json(data);
+    res.json(data[0]);
   }),
 );
 

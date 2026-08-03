@@ -10,10 +10,14 @@
  */
 import "./lib/env.js"; // must be first — loads .env before any env reads
 import { loadConfig } from "./lib/config.js";
+import { initSentry } from "./lib/sentry.js";
 import { startJobRunner } from "./lib/jobs.js";
 import { logger } from "./lib/logger.js";
 
 loadConfig(); // fail fast on missing/invalid config, same as index.ts
+// error.ts (imported by index.ts) does this for the API process — this
+// process never imports error.ts, so job-processing exceptions need it here.
+initSentry();
 
 startJobRunner()
   .then(() => logger.info("worker: job runner started"))
