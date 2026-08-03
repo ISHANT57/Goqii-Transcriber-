@@ -7,6 +7,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
+    "start:worker": "tsx src/worker.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "echo no-lint"
@@ -14,7 +15,10 @@
   "dependencies": {
     "@google/genai": "^1",
     "@gooqi/shared": "workspace:*",
+    "@sentry/node": "^10.69.0",
     "@supabase/supabase-js": "^2",
+    "@upstash/ratelimit": "^2.0.8",
+    "@upstash/redis": "^1.38.1",
     "cors": "^2",
     "dotenv": "^16.4.7",
     "express": "^4",

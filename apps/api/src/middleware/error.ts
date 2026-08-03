@@ -1,8 +1,26 @@
 /**
  * Async handler wrapper + central error middleware.
+ *
+ * Sentry is wired here (rather than a separate instrument.ts) since this is
+ * the one place every uncaught exception already flows through. Sentry.init
+ * with no/empty SENTRY_DSN is a documented no-op — captureException calls
+ * become harmless — so this needs no extra guard beyond not crashing when the
+ * env var is unset, which is the SDK's own default behaviour.
  */
 import type { NextFunction, Request, Response, RequestHandler } from "express";
 import { MulterError } from "multer";
+import * as Sentry from "@sentry/node";
+import { getCorrelationId } from "../lib/logger.js";
+
+if (process.env.SENTRY_DSN) {
+  Sentry.init({
+    dsn: process.env.SENTRY_DSN,
+    environment: process.env.NODE_ENV ?? "development",
+    // Perf tracing (HTTP/Express spans) — 10% sampling keeps this free-tier
+    // friendly (Sentry's free plan has a monthly transaction cap).
+    tracesSampleRate: 0.1,
+  });
+}
 
 /** A typed HTTP error carrying a status code and optional extra payload. */
 export class HttpError extends Error {
@@ -27,7 +45,7 @@ export function asyncHandler(
 /** Central error middleware. Returns `{ error: string, ...extra }`. */
 export function errorMiddleware(
   err: unknown,
-  _req: Request,
+  req: Request,
   res: Response,
   _next: NextFunction,
 ): void {
@@ -45,6 +63,8 @@ export function errorMiddleware(
   // server-side, but the client only ever sees a generic message — the raw
   // error can otherwise leak internal details (table/column names, library
   // internals) to any authenticated caller, which matters for a PHI-handling API.
-  console.error("[error]", err);
+  const correlationId = req.correlationId ?? getCorrelationId();
+  Sentry.captureException(err, { tags: { correlationId } });
+  console.error("[error]", err, { correlationId });
   res.status(500).json({ error: "Internal server error" });
 }

@@ -17,6 +17,16 @@ class SupabaseStorageProvider implements StorageProvider {
     if (error) throw new Error(`storage upload failed (${path}): ${error.message}`);
   }
 
+  async uploadStream(path: string, data: NodeJS.ReadableStream, contentType: string): Promise<void> {
+    // storage-js accepts a Node ReadableStream directly as the upload body
+    // and streams it (fetch with duplex: "half") rather than buffering it
+    // into memory first — this is what makes uploadStream() actually bounded.
+    const { error } = await supabase.storage
+      .from(this.bucket)
+      .upload(path, data, { contentType, upsert: true });
+    if (error) throw new Error(`storage upload failed (${path}): ${error.message}`);
+  }
+
   async download(path: string): Promise<Buffer> {
     const { data, error } = await supabase.storage.from(this.bucket).download(path);
     if (error || !data) throw new Error(`storage download failed (${path}): ${error?.message ?? "no data"}`);

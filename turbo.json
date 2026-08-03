@@ -20,7 +20,11 @@
     "GOQII_VERTEX_CLIENT_SECRET",
     "GOQII_VERTEX_URL",
     "API_PORT",
-    "WEB_ORIGIN"
+    "WEB_ORIGIN",
+    "ENABLE_JOB_RUNNER",
+    "UPSTASH_REDIS_REST_URL",
+    "UPSTASH_REDIS_REST_TOKEN",
+    "SENTRY_DSN"
   ],
   "tasks": {
     "build": {
