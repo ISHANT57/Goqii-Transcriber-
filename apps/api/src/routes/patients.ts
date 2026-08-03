@@ -271,3 +271,68 @@ patientsRouter.get(
     res.json({ sessions: enriched });
   }),
 );
+
+/* -------------------------------------------------------------------------- */
+/* GET /api/patients/:id/vitals — vitals history (manual + AI-extracted).      */
+/* -------------------------------------------------------------------------- */
+patientsRouter.get(
+  "/patients/:id/vitals",
+  asyncHandler(async (req, res) => {
+    await getOwnedPatient(req, req.params.id!); // ownership gate
+
+    const { data, error } = await supabase
+      .from("vitals")
+      .select("*")
+      .eq("patient_id", req.params.id!)
+      .order("recorded_at", { ascending: false });
+    if (error) {
+      throw new HttpError(500, `Failed to list vitals: ${error.message}`);
+    }
+    res.json({ vitals: data ?? [] });
+  }),
+);
+
+function toNullableNumber(v: unknown, field: string): number | null {
+  if (v === undefined || v === null || v === "") return null;
+  const n = Number(v);
+  if (Number.isNaN(n)) throw new HttpError(400, `${field} must be a number`);
+  return n;
+}
+
+/* -------------------------------------------------------------------------- */
+/* POST /api/patients/:id/vitals — manual vitals entry.                        */
+/* -------------------------------------------------------------------------- */
+patientsRouter.post(
+  "/patients/:id/vitals",
+  asyncHandler(async (req, res) => {
+    await getOwnedPatient(req, req.params.id!); // ownership gate
+    const body = (req.body ?? {}) as Record<string, unknown>;
+
+    const row = {
+      patient_id: req.params.id!,
+      doctor_id: req.doctorId!,
+      source: "manual" as const,
+      blood_pressure:
+        typeof body.blood_pressure === "string" && body.blood_pressure.trim() ? body.blood_pressure.trim() : null,
+      heart_rate_bpm: toNullableNumber(body.heart_rate_bpm, "heart_rate_bpm"),
+      body_temp_f: toNullableNumber(body.body_temp_f, "body_temp_f"),
+      spo2_percent: toNullableNumber(body.spo2_percent, "spo2_percent"),
+      weight_kg: toNullableNumber(body.weight_kg, "weight_kg"),
+    };
+    if (
+      !row.blood_pressure &&
+      row.heart_rate_bpm == null &&
+      row.body_temp_f == null &&
+      row.spo2_percent == null &&
+      row.weight_kg == null
+    ) {
+      throw new HttpError(400, "At least one vital reading is required");
+    }
+
+    const { data, error } = await supabase.from("vitals").insert(row).select("*").single();
+    if (error || !data) {
+      throw new HttpError(500, `Failed to record vitals: ${error?.message}`);
+    }
+    res.status(201).json({ vitals: data });
+  }),
+);

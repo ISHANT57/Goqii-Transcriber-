@@ -24,6 +24,20 @@ export interface PatientSessionItem extends Session {
   primary_diagnosis: string | null;
 }
 
+/** A row in GET /api/patients/:id/vitals — manual entry or AI-extracted from a consultation. */
+export interface VitalEntry {
+  id: string;
+  patient_id: string;
+  session_id: string | null;
+  blood_pressure: string | null;
+  heart_rate_bpm: number | null;
+  body_temp_f: number | null;
+  spo2_percent: number | null;
+  weight_kg: number | null;
+  source: "manual" | "ai_extracted";
+  recorded_at: string;
+}
+
 /** GET/PATCH /api/doctor/me — the authenticated doctor's profile. */
 export interface DoctorProfile {
   id: string;

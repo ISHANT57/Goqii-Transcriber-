@@ -28,7 +28,7 @@ import {
 import { toast } from "sonner";
 import type { Patient } from "@gooqi/shared";
 import { useApi } from "@/lib/api";
-import type { PatientSessionItem } from "@/lib/api-types";
+import type { PatientSessionItem, VitalEntry } from "@/lib/api-types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -74,16 +74,10 @@ export default function PatientProfilePage({
   const [doctorNotes, setDoctorNotes] = useState("");
   const [isUploading, setIsUploading] = useState(false);
 
-  // Custom states for local extensions (vitals, billing, insurance, attachments)
+  // Custom states for local extensions (billing, insurance, attachments) —
+  // vitals used to live here too, but now come from the real API (below).
   const [uploadedReports, setUploadedReports] = useState<LabReport[]>([]);
-  const [vitalsHistory, setVitalsHistory] = useState<{
-    date: string;
-    bp: string;
-    hr: number;
-    temp: number;
-    spo2: number;
-    weight: number;
-  }[]>([]);
+  const [vitalsHistory, setVitalsHistory] = useState<VitalEntry[]>([]);
   const [billingHistory, setBillingHistory] = useState<{
     id: string;
     date: string;
@@ -116,6 +110,7 @@ export default function PatientProfilePage({
   const [newTemp, setNewTemp] = useState("");
   const [newSpo2, setNewSpo2] = useState("");
   const [newWeight, setNewWeight] = useState("");
+  const [vitalsSaving, setVitalsSaving] = useState(false);
 
   const [newService, setNewService] = useState("");
   const [newAmount, setNewAmount] = useState("");
@@ -131,14 +126,16 @@ export default function PatientProfilePage({
 
   const load = useCallback(async () => {
     try {
-      const [p, s] = await Promise.all([
+      const [p, s, v] = await Promise.all([
         request<{ patient: Patient }>(`/api/patients/${id}`),
         request<{ sessions: PatientSessionItem[] }>(
           `/api/patients/${id}/sessions`,
         ),
+        request<{ vitals: VitalEntry[] }>(`/api/patients/${id}/vitals`),
       ]);
       hydrate(p.patient);
       setSessions(s.sessions ?? []);
+      setVitalsHistory(v.vitals ?? []);
       setError(null);
 
       // Load saved doctor notes from localStorage for this patient
@@ -151,12 +148,12 @@ export default function PatientProfilePage({
         setBookmarkedSessions(new Set(JSON.parse(storedBookmarks)));
       }
 
-      // Load extended patient info from localStorage
+      // Load extended patient info from localStorage (vitals now come from
+      // the API above — everything else here is still local-only).
       const storedExtInfo = localStorage.getItem(`patient_ext_info_${id}`);
       if (storedExtInfo) {
         const parsed = JSON.parse(storedExtInfo);
         if (parsed.uploadedReports) setUploadedReports(parsed.uploadedReports);
-        if (parsed.vitalsHistory) setVitalsHistory(parsed.vitalsHistory);
         if (parsed.billingHistory) setBillingHistory(parsed.billingHistory);
         if (parsed.emergencyContact) {
           setEmergencyContact(parsed.emergencyContact);
@@ -241,32 +238,38 @@ export default function PatientProfilePage({
     toast.success("Emergency contact and insurance details updated");
   };
 
-  // Add vital logs
-  const addVitalsEntry = () => {
+  // Add vital logs — persisted via the real API (vitals are no longer a
+  // localStorage-only mock; see also processGenerateNote's AI extraction,
+  // which writes into the same table with source: "ai_extracted").
+  const addVitalsEntry = async () => {
     if (!newBp && !newHr && !newTemp && !newSpo2 && !newWeight) {
       toast.error("Please fill in at least one vital parameter.");
       return;
     }
-    const entry = {
-      date: new Date().toISOString().split("T")[0],
-      bp: newBp.trim() || "—",
-      hr: newHr ? parseInt(newHr) : 0,
-      temp: newTemp ? parseFloat(newTemp) : 0,
-      spo2: newSpo2 ? parseInt(newSpo2) : 0,
-      weight: newWeight ? parseFloat(newWeight) : 0,
-    };
-    const nextList = [entry, ...vitalsHistory];
-    setVitalsHistory(nextList);
-    const current = localStorage.getItem(`patient_ext_info_${id}`);
-    const parsed = current ? JSON.parse(current) : {};
-    parsed.vitalsHistory = nextList;
-    localStorage.setItem(`patient_ext_info_${id}`, JSON.stringify(parsed));
-    setNewBp("");
-    setNewHr("");
-    setNewTemp("");
-    setNewSpo2("");
-    setNewWeight("");
-    toast.success("Vitals entry added");
+    setVitalsSaving(true);
+    try {
+      const res = await request<{ vitals: VitalEntry }>(`/api/patients/${id}/vitals`, {
+        method: "POST",
+        body: {
+          blood_pressure: newBp.trim() || null,
+          heart_rate_bpm: newHr ? Number(newHr) : null,
+          body_temp_f: newTemp ? Number(newTemp) : null,
+          spo2_percent: newSpo2 ? Number(newSpo2) : null,
+          weight_kg: newWeight ? Number(newWeight) : null,
+        },
+      });
+      setVitalsHistory((prev) => [res.vitals, ...prev]);
+      setNewBp("");
+      setNewHr("");
+      setNewTemp("");
+      setNewSpo2("");
+      setNewWeight("");
+      toast.success("Vitals entry added");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to record vitals.");
+    } finally {
+      setVitalsSaving(false);
+    }
   };
 
   // Add billing invoices
@@ -342,12 +345,12 @@ export default function PatientProfilePage({
     }
 
     // 2. Vitals entries
-    vitalsHistory.forEach((v, index) => {
+    vitalsHistory.forEach((v) => {
       nodes.push({
-        id: `vitals-${index}`,
-        date: v.date,
-        title: "Clinical Vitals Recorded",
-        desc: `BP: ${v.bp} mmHg • HR: ${v.hr} BPM • SpO2: ${v.spo2}% • Temp: ${v.temp}°F • Weight: ${v.weight} kg`,
+        id: `vitals-${v.id}`,
+        date: v.recorded_at,
+        title: v.source === "ai_extracted" ? "Vitals Extracted from Consultation" : "Clinical Vitals Recorded",
+        desc: `BP: ${v.blood_pressure ?? "—"} mmHg • HR: ${v.heart_rate_bpm ?? "—"} BPM • SpO2: ${v.spo2_percent ?? "—"}% • Temp: ${v.body_temp_f ?? "—"}°F • Weight: ${v.weight_kg ?? "—"} kg`,
         type: "vitals"
       });
     });
@@ -620,15 +623,15 @@ export default function PatientProfilePage({
                 <div className="flex items-center justify-between border-b border-border pb-4 mb-4">
                   <h3 className="text-sm font-semibold text-foreground">Latest Recorded Vitals</h3>
                   <span className="text-[10px] text-muted-foreground font-mono">
-                    {vitalsHistory[0] ? `Last update: ${formatDate(vitalsHistory[0].date)}` : "No vitals recorded"}
+                    {vitalsHistory[0] ? `Last update: ${formatDate(vitalsHistory[0].recorded_at)}` : "No vitals recorded"}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
                   <div className="bg-muted/40 border border-border p-3.5 rounded-lg text-center">
                     <span className="text-[10px] text-muted-foreground uppercase font-semibold block">Blood Pressure</span>
-                    <span className="text-base font-bold text-foreground block mt-1">{vitalsHistory[0]?.bp || "—"}</span>
-                    {vitalsHistory[0]?.bp && vitalsHistory[0]?.bp !== "—" && (
+                    <span className="text-base font-bold text-foreground block mt-1">{vitalsHistory[0]?.blood_pressure || "—"}</span>
+                    {vitalsHistory[0]?.blood_pressure && (
                       <span className="text-[9px] text-success bg-success/10 px-1.5 py-0.5 rounded-tags mt-1 inline-block">Recorded</span>
                     )}
                   </div>
@@ -636,9 +639,9 @@ export default function PatientProfilePage({
                   <div className="bg-muted/40 border border-border p-3.5 rounded-lg text-center">
                     <span className="text-[10px] text-muted-foreground uppercase font-semibold block">Heart Rate</span>
                     <span className="text-base font-bold text-foreground block mt-1">
-                      {vitalsHistory[0]?.hr ? `${vitalsHistory[0].hr} bpm` : "—"}
+                      {vitalsHistory[0]?.heart_rate_bpm ? `${vitalsHistory[0].heart_rate_bpm} bpm` : "—"}
                     </span>
-                    {vitalsHistory[0]?.hr ? (
+                    {vitalsHistory[0]?.heart_rate_bpm ? (
                       <span className="text-[9px] text-success bg-success/10 px-1.5 py-0.5 rounded-tags mt-1 inline-block">Resting</span>
                     ) : null}
                   </div>
@@ -646,9 +649,9 @@ export default function PatientProfilePage({
                   <div className="bg-muted/40 border border-border p-3.5 rounded-lg text-center">
                     <span className="text-[10px] text-muted-foreground uppercase font-semibold block">SpO2 Level</span>
                     <span className="text-base font-bold text-foreground block mt-1">
-                      {vitalsHistory[0]?.spo2 ? `${vitalsHistory[0].spo2}%` : "—"}
+                      {vitalsHistory[0]?.spo2_percent ? `${vitalsHistory[0].spo2_percent}%` : "—"}
                     </span>
-                    {vitalsHistory[0]?.spo2 ? (
+                    {vitalsHistory[0]?.spo2_percent ? (
                       <span className="text-[9px] text-success bg-success/10 px-1.5 py-0.5 rounded-tags mt-1 inline-block">Optimal</span>
                     ) : null}
                   </div>
@@ -656,9 +659,9 @@ export default function PatientProfilePage({
                   <div className="bg-muted/40 border border-border p-3.5 rounded-lg text-center">
                     <span className="text-[10px] text-muted-foreground uppercase font-semibold block">Body Temp</span>
                     <span className="text-base font-bold text-foreground block mt-1">
-                      {vitalsHistory[0]?.temp ? `${vitalsHistory[0].temp} °F` : "—"}
+                      {vitalsHistory[0]?.body_temp_f ? `${vitalsHistory[0].body_temp_f} °F` : "—"}
                     </span>
-                    {vitalsHistory[0]?.temp ? (
+                    {vitalsHistory[0]?.body_temp_f ? (
                       <span className="text-[9px] text-success bg-success/10 px-1.5 py-0.5 rounded-tags mt-1 inline-block">Apyrexial</span>
                     ) : null}
                   </div>
@@ -1179,7 +1182,8 @@ export default function PatientProfilePage({
                   </div>
                   <div className="flex justify-end pt-2">
                     <Button
-                      onClick={addVitalsEntry}
+                      onClick={() => void addVitalsEntry()}
+                      loading={vitalsSaving}
                       className="rounded-buttons bg-primary hover:bg-primary/90 text-primary-foreground border border-border"
                     >
                       <Plus className="size-4" />
