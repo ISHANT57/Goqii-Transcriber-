@@ -390,6 +390,78 @@ export async function processTranscribe(sessionId: string): Promise<void> {
   }
 }
 
+/**
+ * Extract structured prescription items from raw plan text and persist them.
+ * Shared between the main generate-note pipeline (call 2) and
+ * processRetryExtraction — factored out so the two paths can't drift apart
+ * the way the retry endpoint's absence let this exact failure go unfixable
+ * before. Throws on failure; returns the count persisted (0 if none found).
+ */
+async function extractAndPersistPrescriptions(sessionId: string, noteId: string, rawRx: string): Promise<number> {
+  const list = await generateValidated<PrescriptionList>(
+    PrescriptionListZod,
+    PRESCRIPTION_SYSTEM_PROMPT,
+    PRESCRIPTION_TOOL,
+    `Extract all prescriptions from the following plan text. Drug names and dosage units must appear verbatim.\n\n<prescriptions>\n${rawRx}\n</prescriptions>`,
+    "prescriptions",
+  );
+  if (list.prescriptions.length === 0) return 0;
+  const rows = list.prescriptions.map((item, index) => ({
+    session_id: sessionId,
+    note_id: noteId,
+    drug_name: item.drug_name,
+    dose: item.dosage,
+    frequency: item.frequency,
+    duration: item.duration,
+    route: item.route,
+    notes: item.instructions,
+    sort_order: index,
+  }));
+  const { error: rxErr } = await supabase.from("prescriptions").insert(rows);
+  if (rxErr) throw new Error(`failed to insert prescriptions: ${rxErr.message}`);
+  return rows.length;
+}
+
+/**
+ * Extract structured vitals from raw vital-signs text and persist them.
+ * Shared with processRetryExtraction — see extractAndPersistPrescriptions.
+ * Throws on failure; returns whether any reading was found.
+ */
+async function extractAndPersistVitals(
+  sessionId: string,
+  patientId: string,
+  doctorId: string,
+  rawVitals: string,
+): Promise<boolean> {
+  const vitals = await generateValidated<VitalsExtraction>(
+    VitalsExtractionZod,
+    VITALS_SYSTEM_PROMPT,
+    VITALS_TOOL,
+    `Extract structured vital signs from the following text.\n\n<vital_signs>\n${rawVitals}\n</vital_signs>`,
+    "vitals",
+  );
+  const hasAnyReading =
+    vitals.blood_pressure ||
+    vitals.heart_rate_bpm != null ||
+    vitals.body_temp_f != null ||
+    vitals.spo2_percent != null ||
+    vitals.weight_kg != null;
+  if (!hasAnyReading) return false;
+  const { error: vErr } = await supabase.from("vitals").insert({
+    patient_id: patientId,
+    doctor_id: doctorId,
+    session_id: sessionId,
+    blood_pressure: vitals.blood_pressure,
+    heart_rate_bpm: vitals.heart_rate_bpm,
+    body_temp_f: vitals.body_temp_f,
+    spo2_percent: vitals.spo2_percent,
+    weight_kg: vitals.weight_kg,
+    source: "ai_extracted",
+  });
+  if (vErr) throw new Error(`failed to insert vitals: ${vErr.message}`);
+  return true;
+}
+
 // ─── PROCESSOR 2: generate-note ─────────────────────────────────────────────────
 export async function processGenerateNote(
   sessionId: string,
@@ -494,56 +566,22 @@ export async function processGenerateNote(
     }
 
     // ── CALL 2: prescriptions ──────────────────────────────────────────────────
+    // partialFailures accumulates across calls 2 and 3 and is written to the
+    // session ONCE at the end — writing it separately per call would let a
+    // later failure (e.g. vitals) silently overwrite an earlier one
+    // (prescriptions), since failure_reason is a single text column.
+    const partialFailures: string[] = [];
     const rawRx = soap.plan.prescriptions_raw;
     if (rawRx && rawRx.trim() !== "") {
       try {
-        const list = await generateValidated<PrescriptionList>(
-          PrescriptionListZod,
-          PRESCRIPTION_SYSTEM_PROMPT,
-          PRESCRIPTION_TOOL,
-          `Extract all prescriptions from the following plan text. Drug names and dosage units must appear verbatim.\n\n<prescriptions>\n${rawRx}\n</prescriptions>`,
-          "prescriptions",
-        );
-
-        if (list.prescriptions.length > 0) {
-          const rows = list.prescriptions.map((item, index) => ({
-            session_id: sessionId,
-            note_id: noteId,
-            drug_name: item.drug_name,
-            dose: item.dosage,
-            frequency: item.frequency,
-            duration: item.duration,
-            route: item.route,
-            notes: item.instructions,
-            sort_order: index,
-          }));
-          const { error: rxErr } = await supabase
-            .from("prescriptions")
-            .insert(rows);
-          if (rxErr) {
-            throw new Error(`failed to insert prescriptions: ${rxErr.message}`);
-          }
-          log(sessionId, `generate-note: ${rows.length} prescriptions persisted`);
-        } else {
-          log(sessionId, "generate-note: no prescriptions extracted");
-        }
+        const count = await extractAndPersistPrescriptions(sessionId, noteId, rawRx);
+        log(sessionId, count > 0 ? `generate-note: ${count} prescriptions persisted` : "generate-note: no prescriptions extracted");
       } catch (err) {
         // Keep the SOAP note; flag the extraction failure but still advance.
         const reason =
-          err instanceof NoteFailedError
-            ? err.reason
-            : err instanceof Error
-              ? err.message
-              : String(err);
-        logError(
-          sessionId,
-          "generate-note: prescription extraction failed (advancing to draft)",
-          reason,
-        );
-        await supabase
-          .from("sessions")
-          .update({ failure_reason: `prescriptions_extraction_failed: ${reason}` })
-          .eq("id", sessionId);
+          err instanceof NoteFailedError ? err.reason : err instanceof Error ? err.message : String(err);
+        logError(sessionId, "generate-note: prescription extraction failed (advancing to draft)", reason);
+        partialFailures.push(`prescriptions_extraction_failed: ${reason}`);
       }
     } else {
       log(sessionId, "generate-note: prescriptions_raw empty, skipping call 2");
@@ -553,49 +591,25 @@ export async function processGenerateNote(
     const rawVitals = soap.objective.vital_signs;
     if (patientId && rawVitals && rawVitals.trim() !== "") {
       try {
-        const vitals = await generateValidated<VitalsExtraction>(
-          VitalsExtractionZod,
-          VITALS_SYSTEM_PROMPT,
-          VITALS_TOOL,
-          `Extract structured vital signs from the following text.\n\n<vital_signs>\n${rawVitals}\n</vital_signs>`,
-          "vitals",
-        );
-        const hasAnyReading =
-          vitals.blood_pressure ||
-          vitals.heart_rate_bpm != null ||
-          vitals.body_temp_f != null ||
-          vitals.spo2_percent != null ||
-          vitals.weight_kg != null;
-        if (hasAnyReading) {
-          const { error: vErr } = await supabase.from("vitals").insert({
-            patient_id: patientId,
-            doctor_id: session?.doctor_id,
-            session_id: sessionId,
-            blood_pressure: vitals.blood_pressure,
-            heart_rate_bpm: vitals.heart_rate_bpm,
-            body_temp_f: vitals.body_temp_f,
-            spo2_percent: vitals.spo2_percent,
-            weight_kg: vitals.weight_kg,
-            source: "ai_extracted",
-          });
-          if (vErr) throw new Error(`failed to insert vitals: ${vErr.message}`);
-          log(sessionId, "generate-note: vitals persisted");
-        } else {
-          log(sessionId, "generate-note: no vitals extracted");
-        }
+        const found = await extractAndPersistVitals(sessionId, patientId, session?.doctor_id as string, rawVitals);
+        log(sessionId, found ? "generate-note: vitals persisted" : "generate-note: no vitals extracted");
       } catch (err) {
         // Same non-fatal pattern as prescription extraction: keep the note,
         // flag the failure, still advance to draft.
         const reason =
-          err instanceof NoteFailedError
-            ? err.reason
-            : err instanceof Error
-              ? err.message
-              : String(err);
+          err instanceof NoteFailedError ? err.reason : err instanceof Error ? err.message : String(err);
         logError(sessionId, "generate-note: vitals extraction failed (advancing to draft)", reason);
+        partialFailures.push(`vitals_extraction_failed: ${reason}`);
       }
     } else {
       log(sessionId, "generate-note: vital_signs empty, skipping call 3");
+    }
+
+    if (partialFailures.length > 0) {
+      await supabase
+        .from("sessions")
+        .update({ failure_reason: partialFailures.join("; ") })
+        .eq("id", sessionId);
     }
 
     // ── Overall success: status → draft ────────────────────────────────────────
@@ -613,6 +627,101 @@ export async function processGenerateNote(
     // is only forced into note_failed once the queue truly exhausts its
     // attempts — see forceSessionFailureFromCurrentStatus in jobs.ts.
     throw err;
+  }
+}
+
+/** Pull `"<Label>: <text>"` back out of a rendered note field (see renderSection). */
+function extractLabelledLine(text: string | null | undefined, label: string): string | null {
+  if (!text) return null;
+  const match = text.match(new RegExp(`^${label}: (.+)$`, "m"));
+  return match?.[1]?.trim() || null;
+}
+
+/**
+ * Re-attempt a prescriptions and/or vitals extraction that failed inside a
+ * completed note generation (session status stays "draft"/"final" — only the
+ * sub-step failed, most commonly a transient LLM-provider error like a rate
+ * limit). Doesn't re-run the SOAP call: it re-derives the raw text from the
+ * already-rendered note fields via extractLabelledLine, since the original
+ * structured SOAP object isn't persisted separately from its rendered text.
+ *
+ * Retries only what session.failure_reason actually names, so calling this
+ * on a session with no matching failure is a no-op error, not silently
+ * retrying something that already succeeded.
+ */
+export async function processRetryExtraction(sessionId: string): Promise<void> {
+  const { data: session, error: sErr } = await supabase
+    .from("sessions")
+    .select("patient_id, doctor_id, failure_reason")
+    .eq("id", sessionId)
+    .single();
+  if (sErr || !session) throw new Error(`session not found: ${sErr?.message ?? "no row"}`);
+
+  const reason = (session.failure_reason as string | null) ?? "";
+  const needsPrescriptions = reason.includes("prescriptions_extraction_failed");
+  const needsVitals = reason.includes("vitals_extraction_failed");
+  if (!needsPrescriptions && !needsVitals) {
+    throw new Error("nothing retryable for this session — failure_reason doesn't name a known partial failure");
+  }
+
+  const { data: note, error: nErr } = await supabase
+    .from("clinical_notes")
+    .select("id, plan, objective")
+    .eq("session_id", sessionId)
+    .order("edit_number", { ascending: false })
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (nErr || !note) throw new Error(`no clinical note to retry against: ${nErr?.message ?? "no row"}`);
+
+  const remaining: string[] = [];
+
+  if (needsPrescriptions) {
+    const rawRx = extractLabelledLine(note.plan as string, "Prescriptions");
+    if (!rawRx) {
+      remaining.push("prescriptions_extraction_failed: no prescriptions text preserved on the note to retry from");
+    } else {
+      try {
+        const count = await extractAndPersistPrescriptions(sessionId, note.id as string, rawRx);
+        log(sessionId, `retry-extraction: ${count} prescriptions persisted`);
+      } catch (err) {
+        const msg = err instanceof NoteFailedError ? err.reason : err instanceof Error ? err.message : String(err);
+        remaining.push(`prescriptions_extraction_failed: ${msg}`);
+      }
+    }
+  }
+
+  if (needsVitals) {
+    if (!session.patient_id) {
+      remaining.push("vitals_extraction_failed: session has no patient to attach vitals to");
+    } else {
+      const rawVitals = extractLabelledLine(note.objective as string, "Vital Signs");
+      if (!rawVitals) {
+        remaining.push("vitals_extraction_failed: no vital signs text preserved on the note to retry from");
+      } else {
+        try {
+          const found = await extractAndPersistVitals(
+            sessionId,
+            session.patient_id as string,
+            session.doctor_id as string,
+            rawVitals,
+          );
+          log(sessionId, `retry-extraction: vitals ${found ? "persisted" : "not found"}`);
+        } catch (err) {
+          const msg = err instanceof NoteFailedError ? err.reason : err instanceof Error ? err.message : String(err);
+          remaining.push(`vitals_extraction_failed: ${msg}`);
+        }
+      }
+    }
+  }
+
+  await supabase
+    .from("sessions")
+    .update({ failure_reason: remaining.length > 0 ? remaining.join("; ") : null })
+    .eq("id", sessionId);
+
+  if (remaining.length > 0) {
+    throw new Error(remaining.join("; "));
   }
 }
 

@@ -21,10 +21,11 @@ import {
   processTranscribe,
   processGenerateNote,
   processGenerateSummary,
+  processRetryExtraction,
   forceSessionFailureFromCurrentStatus,
 } from "./processor.js";
 
-export type JobType = "transcribe" | "generate_note" | "generate_summary";
+export type JobType = "transcribe" | "generate_note" | "generate_summary" | "retry_extraction";
 
 interface JobRow {
   id: string;
@@ -122,6 +123,9 @@ async function runJob(job: JobRow): Promise<void> {
     }
     case "generate_summary":
       await processGenerateSummary(job.session_id);
+      return;
+    case "retry_extraction":
+      await processRetryExtraction(job.session_id);
       return;
     default:
       throw new Error(`unknown job type: ${(job as JobRow).type}`);
