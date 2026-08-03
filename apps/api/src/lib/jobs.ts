@@ -16,6 +16,7 @@
 import { ConsoleNotificationProvider, type QueueProvider } from "@gooqi/shared";
 import { supabase } from "./supabase.js";
 import { logger } from "./logger.js";
+import { Sentry } from "./sentry.js";
 import {
   processTranscribe,
   processGenerateNote,
@@ -204,6 +205,11 @@ async function settle(job: JobRow, err: unknown): Promise<void> {
       jobType: job.type,
       err: message,
     });
+    // Only the terminal (retries-exhausted) case is captured — a job that
+    // fails once and succeeds on retry is the queue working as designed, not
+    // an incident, and capturing every transient failure would burn through
+    // Sentry's free-tier event cap on noise.
+    Sentry.captureException(err, { tags: { sessionId: job.session_id, jobId: job.id, jobType: job.type } });
     await supabase
       .from("processing_jobs")
       .update({ status: "failed", last_error: message, updated_at: nowIso })
