@@ -14,9 +14,9 @@
  * point-in-time recovery (PITR) requires a paid Supabase plan and streams
  * WAL continuously — genuinely more than this project needs today. A
  * periodic full-table JSON export is the free-tier-appropriate equivalent:
- * run it before a risky migration, or on a schedule via the paired GitHub
- * Action (.github/workflows/backup.yml, manual-dispatch only — wire up
- * SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY as repo secrets to enable it).
+ * run it before a risky migration, or let the paired GitHub Action
+ * (.github/workflows/backup.yml, daily + manual-dispatch) run it on a
+ * schedule — needs SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY as repo secrets.
  *
  * EVOLUTION TO PRODUCTION: move to Supabase's Pro plan for automatic daily
  * backups + PITR, or (self-hosted Postgres) a real `pg_dump`/WAL-archiving

@@ -2,11 +2,23 @@
 #
 # The frontend (apps/web) is NOT here — it deploys to Vercel.
 #
-# Background worker and Redis are removed. The Express API handles
-# transcription and note generation in-process asynchronously.
+# Two services: `gooqi-api` (HTTP only, ENABLE_JOB_RUNNER=false) and
+# `gooqi-worker` (a Background Worker running apps/api/src/worker.ts) drain
+# the durable Postgres job queue. This split means an API deploy/restart no
+# longer drops an in-flight transcription/note-generation job, and a hung
+# Gemini/ASR call in the worker can't block HTTP request handling. Both still
+# read/write the same `processing_jobs` table — no new infra, just a second
+# process running the same code path index.ts used to run in-process.
+# NOTE: Render's free plan pools instance hours across services on the
+# account — running two free services will use hours roughly 2x faster than
+# one. Check current Render free-tier limits before relying on this.
+#
+# UPSTASH_REDIS_REST_URL/TOKEN and SENTRY_DSN are both optional — unset,
+# rate limiting falls back to in-memory and Sentry is a no-op (see
+# middleware/rateLimit.ts and middleware/error.ts).
 #
 # Setup: Render Dashboard → New → Blueprint → connect this repo → apply.
-# Then fill the `sync: false` secrets in the service's Environment tab.
+# Then fill the `sync: false` secrets in each service's Environment tab.
 
 services:
   # -------------------------------------------------------------- API (HTTP)
@@ -39,3 +51,44 @@ services:
         sync: false # optional
       - key: ASSEMBLYAI_API_KEY
         sync: false # optional
+      # gooqi-worker (below) owns job processing — the API stays HTTP-only so
+      # a slow ASR/LLM call can never block request handling.
+      - key: ENABLE_JOB_RUNNER
+        value: "false"
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false # optional — distributed rate limiting; unset = in-memory fallback
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false # optional
+      - key: SENTRY_DSN
+        sync: false # optional — unset = Sentry SDK no-ops
+
+  # --------------------------------------------------------- Worker (queue)
+  - type: worker
+    name: gooqi-worker
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter=@gooqi/api... run build
+    # Runs the same worker.ts the standalone-worker feature added — tsx's
+    # startup transform cost (~tens of ms) is paid once for a process that
+    # then runs indefinitely, so it isn't worth a separate prebuilt-JS script.
+    startCommand: pnpm --filter @gooqi/api start:worker
+    envVars:
+      - key: NODE_VERSION
+        value: "22.13.0"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: ASR_PROVIDER
+        value: mock
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: DEEPGRAM_API_KEY
+        sync: false
+      - key: ASSEMBLYAI_API_KEY
+        sync: false
+      - key: SENTRY_DSN
+        sync: false # optional — same as the API, this process throws too
