@@ -23,6 +23,36 @@ export const PrescriptionListZod = z.object({
 });
 export type PrescriptionList = z.infer<typeof PrescriptionListZod>;
 
+/**
+ * Structured vitals extracted from the SOAP note's free-text
+ * `objective.vital_signs` field — same two-call pattern as prescriptions
+ * (call 1 captures raw mentions, call 2 structures them), see
+ * processGenerateNote. One reading per consultation, not a list: a doctor
+ * states each vital at most once per visit.
+ */
+export const VitalsExtractionZod = z.object({
+  blood_pressure: z.string().nullable(),
+  heart_rate_bpm: z.number().int().positive().nullable(),
+  body_temp_f: z.number().positive().nullable(),
+  spo2_percent: z.number().int().min(0).max(100).nullable(),
+  weight_kg: z.number().positive().nullable(),
+});
+export type VitalsExtraction = z.infer<typeof VitalsExtractionZod>;
+
+/**
+ * Demographic details the patient/doctor stated aloud during the
+ * consultation — distinct from the SOAP clinical content. Both nullable and
+ * low-yield by design: a patient rarely restates their own phone number in a
+ * clinical conversation, and this only ever backfills a field that's
+ * currently empty on the patient record (see processGenerateNote) — it never
+ * overwrites a value the doctor already entered at registration.
+ */
+export const PatientInfoZod = z.object({
+  gender: z.enum(["male", "female", "other"]).nullable(),
+  phone: z.string().min(1).nullable(),
+});
+export type PatientInfo = z.infer<typeof PatientInfoZod>;
+
 export const SOAPNoteZod = z.object({
   // These four are grounding-critical but nullable: a transcript with no
   // identifiable clinical content (garbled ASR, non-medical audio) has no
@@ -33,6 +63,7 @@ export const SOAPNoteZod = z.object({
   // text. Null must flow through so callers can render/gate on "no content
   // found" explicitly instead of a garbage placeholder.
   chief_complaint: z.string().min(1).nullable(),
+  patient_info: PatientInfoZod,
   subjective: z.object({
     history_of_present_illness: z.string().min(1).nullable(),
     past_medical_history: z.string().nullable(),

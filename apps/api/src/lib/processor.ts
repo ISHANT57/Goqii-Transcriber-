@@ -9,16 +9,20 @@ import {
   type Turn,
   SOAPNoteZod,
   PrescriptionListZod,
+  VitalsExtractionZod,
   VisitSummaryZod,
   type SOAPNote,
   type PrescriptionList,
+  type VitalsExtraction,
   type VisitSummary,
   SOAP_TOOL,
   PRESCRIPTION_TOOL,
+  VITALS_TOOL,
   VISIT_SUMMARY_TOOL,
   type LLMToolDef,
   SOAP_SYSTEM_PROMPT,
   PRESCRIPTION_SYSTEM_PROMPT,
+  VITALS_SYSTEM_PROMPT,
   VISIT_SUMMARY_SYSTEM_PROMPT,
   buildRetryPrompt,
   buildTranscriptUserMessage,
@@ -405,7 +409,7 @@ export async function processGenerateNote(
     }
     const { data: session } = await supabase
       .from("sessions")
-      .select("audio_duration_ms")
+      .select("audio_duration_ms, patient_id, doctor_id")
       .eq("id", sessionId)
       .single();
 
@@ -459,6 +463,35 @@ export async function processGenerateNote(
     }
     const noteId = note.id as string;
     log(sessionId, `generate-note: SOAP persisted (note ${noteId})`);
+
+    // ── Demographics backfill (from CALL 1's patient_info) ──────────────────────
+    // Only fills a field that's currently null/empty — never overwrites a value
+    // the doctor already entered at patient registration. Best-effort: a failure
+    // here shouldn't fail note generation, which is why it's not inside the outer
+    // try/catch's failure path.
+    const patientId = session?.patient_id as string | null | undefined;
+    if (patientId && (soap.patient_info.gender || soap.patient_info.phone)) {
+      try {
+        const { data: patientRow } = await supabase
+          .from("patients")
+          .select("gender, phone")
+          .eq("id", patientId)
+          .single();
+        const patch: Record<string, string> = {};
+        if (soap.patient_info.gender && !patientRow?.gender) {
+          patch.gender = soap.patient_info.gender;
+        }
+        if (soap.patient_info.phone && !patientRow?.phone) {
+          patch.phone = soap.patient_info.phone;
+        }
+        if (Object.keys(patch).length > 0) {
+          await supabase.from("patients").update(patch).eq("id", patientId);
+          log(sessionId, `generate-note: backfilled patient demographics (${Object.keys(patch).join(", ")})`);
+        }
+      } catch (err) {
+        logError(sessionId, "generate-note: demographics backfill failed (non-fatal)", err);
+      }
+    }
 
     // ── CALL 2: prescriptions ──────────────────────────────────────────────────
     const rawRx = soap.plan.prescriptions_raw;
@@ -514,6 +547,55 @@ export async function processGenerateNote(
       }
     } else {
       log(sessionId, "generate-note: prescriptions_raw empty, skipping call 2");
+    }
+
+    // ── CALL 3: vitals ────────────────────────────────────────────────────────
+    const rawVitals = soap.objective.vital_signs;
+    if (patientId && rawVitals && rawVitals.trim() !== "") {
+      try {
+        const vitals = await generateValidated<VitalsExtraction>(
+          VitalsExtractionZod,
+          VITALS_SYSTEM_PROMPT,
+          VITALS_TOOL,
+          `Extract structured vital signs from the following text.\n\n<vital_signs>\n${rawVitals}\n</vital_signs>`,
+          "vitals",
+        );
+        const hasAnyReading =
+          vitals.blood_pressure ||
+          vitals.heart_rate_bpm != null ||
+          vitals.body_temp_f != null ||
+          vitals.spo2_percent != null ||
+          vitals.weight_kg != null;
+        if (hasAnyReading) {
+          const { error: vErr } = await supabase.from("vitals").insert({
+            patient_id: patientId,
+            doctor_id: session?.doctor_id,
+            session_id: sessionId,
+            blood_pressure: vitals.blood_pressure,
+            heart_rate_bpm: vitals.heart_rate_bpm,
+            body_temp_f: vitals.body_temp_f,
+            spo2_percent: vitals.spo2_percent,
+            weight_kg: vitals.weight_kg,
+            source: "ai_extracted",
+          });
+          if (vErr) throw new Error(`failed to insert vitals: ${vErr.message}`);
+          log(sessionId, "generate-note: vitals persisted");
+        } else {
+          log(sessionId, "generate-note: no vitals extracted");
+        }
+      } catch (err) {
+        // Same non-fatal pattern as prescription extraction: keep the note,
+        // flag the failure, still advance to draft.
+        const reason =
+          err instanceof NoteFailedError
+            ? err.reason
+            : err instanceof Error
+              ? err.message
+              : String(err);
+        logError(sessionId, "generate-note: vitals extraction failed (advancing to draft)", reason);
+      }
+    } else {
+      log(sessionId, "generate-note: vital_signs empty, skipping call 3");
     }
 
     // ── Overall success: status → draft ────────────────────────────────────────

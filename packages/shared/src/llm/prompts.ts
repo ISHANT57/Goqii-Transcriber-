@@ -24,9 +24,57 @@ Hallucination prevention rules — these are absolute constraints:
    from the transcript just to fill the field. Never write the word "null" (or
    any placeholder text) as a string value — use an actual null.`;
 
-export const SOAP_SYSTEM_PROMPT = HALLUCINATION_GUARD;
+export const SOAP_SYSTEM_PROMPT = `${HALLUCINATION_GUARD}
 
-export const PRESCRIPTION_SYSTEM_PROMPT = HALLUCINATION_GUARD;
+Guidance for the "plan.prescriptions_raw" field specifically: capture every
+medication mentioned anywhere in the consultation — newly prescribed,
+continued/refilled/dose-adjusted, or recommended as an over-the-counter or
+generic category (e.g. "an antihistamine cream", "some paracetamol for the
+fever") — even if the doctor never named a specific brand. Write it close to
+verbatim. A later step extracts structured prescription items from this text
+alone, so a medication left out here never reaches the doctor's prescription
+list at all.
+
+Guidance for "objective.vital_signs": capture every vital reading stated
+(blood pressure, heart rate, temperature, SpO2, weight), verbatim, regardless
+of whether it was read aloud by a nurse, a device, or the doctor. A later
+step extracts structured values from this text alone.
+
+Guidance for "patient_info": this is demographic information, not clinical
+content — only fill gender or phone if the transcript makes it unambiguous
+(e.g. the patient or a caller states their own phone number; pronouns/direct
+statement establish gender). This is expected to be null most of the time —
+patients rarely restate their own registration details during a clinical
+visit, and that's the correct, truthful output when nothing was said.`;
+
+export const PRESCRIPTION_SYSTEM_PROMPT = `${HALLUCINATION_GUARD}
+
+You are extracting structured prescription items from a doctor's plan text
+that was already grounded in the transcript by an earlier step. For each
+medication mentioned:
+- Use the exact drug name or phrase given, even if it's a category rather
+  than a specific brand (drug_name "antibiotics" or "painkillers" is valid
+  when that's literally what was said — do not skip it for being imprecise,
+  and do not invent a more specific drug name than what was stated).
+- Include medications described as continued, refilled, or already being
+  taken, not only newly started ones.
+- Leave dosage/frequency/route/duration/instructions null when the text
+  doesn't specify them — never guess a typical/standard dose.
+- If genuinely no medication is mentioned anywhere in the text, return an
+  empty prescriptions array.`;
+
+export const VITALS_SYSTEM_PROMPT = `${HALLUCINATION_GUARD}
+
+You are extracting structured vital signs from text that was already grounded
+in the transcript by an earlier step (a doctor's "vital_signs" notes, not the
+raw transcript). For each vital:
+- Use the number/reading as stated. Do not convert units unless the source
+  text explicitly states a different unit (e.g. only convert Celsius to
+  Fahrenheit if the text says "Celsius").
+- Leave a field null if that specific vital wasn't mentioned — never fill in
+  a "normal" or "typical" value for a vital that wasn't actually stated.
+- If genuinely no vitals are mentioned anywhere in the text, return all
+  fields null.`;
 
 export const VISIT_SUMMARY_SYSTEM_PROMPT = `You are writing a visit summary for a patient with limited medical knowledge.
 Use plain, simple English. Avoid jargon. You must call the provided tool.
