@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { SOAPNoteZod, PrescriptionListZod } from "./soap.js";
+import { SOAPNoteZod, PrescriptionListZod, PatientInfoZod, VitalsExtractionZod } from "./soap.js";
 
 const validNote = {
   chief_complaint: "Fever for 3 days",
+  patient_info: { gender: null, phone: null },
   subjective: {
     history_of_present_illness: "Fever, headache",
     past_medical_history: null,
@@ -61,5 +62,27 @@ describe("PrescriptionListZod", () => {
   it("requires a non-empty drug_name", () => {
     const bad = { prescriptions: [{ drug_name: "", dosage: null, frequency: null, route: null, duration: null, instructions: null, quantity: null }] };
     expect(PrescriptionListZod.safeParse(bad).success).toBe(false);
+  });
+});
+
+describe("PatientInfoZod", () => {
+  it("accepts both fields null (the common case — nothing stated)", () => {
+    expect(PatientInfoZod.safeParse({ gender: null, phone: null }).success).toBe(true);
+  });
+
+  it("rejects a gender outside the fixed enum", () => {
+    expect(PatientInfoZod.safeParse({ gender: "unspecified", phone: null }).success).toBe(false);
+  });
+});
+
+describe("VitalsExtractionZod", () => {
+  it("accepts a fully null reading (nothing mentioned)", () => {
+    const empty = { blood_pressure: null, heart_rate_bpm: null, body_temp_f: null, spo2_percent: null, weight_kg: null };
+    expect(VitalsExtractionZod.safeParse(empty).success).toBe(true);
+  });
+
+  it("rejects an spo2_percent above 100", () => {
+    const bad = { blood_pressure: null, heart_rate_bpm: null, body_temp_f: null, spo2_percent: 101, weight_kg: null };
+    expect(VitalsExtractionZod.safeParse(bad).success).toBe(false);
   });
 });
