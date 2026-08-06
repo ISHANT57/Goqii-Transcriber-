@@ -1,0 +1,47 @@
+{
+  "cli": {
+    "version": ">= 12.0.0",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk",
+        "gradleCommand": ":app:assembleDebug"
+      },
+      "env": {
+        "WEB_ORIGIN": "https://goqii-transcriber-web.vercel.app",
+        "API_URL": "https://goqii-transcriber-api.onrender.com"
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "WEB_ORIGIN": "https://goqii-transcriber-web.vercel.app",
+        "API_URL": "https://goqii-transcriber-api.onrender.com"
+      }
+    },
+    "production": {
+      "autoIncrement": true,
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "WEB_ORIGIN": "https://goqii-transcriber-web.vercel.app",
+        "API_URL": "https://goqii-transcriber-api.onrender.com"
+      }
+    }
+  },
+  "submit": {
+    "production": {
+      "android": {
+        "track": "internal"
+      }
+    }
+  }
+}

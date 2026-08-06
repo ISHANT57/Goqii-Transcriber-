@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ishant Bhoyar — Resume</title>
+<style>
+  @page { size: Letter; margin: 0.33in 0.44in; }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 7.85pt;
+    line-height: 1.115;
+    color: #000;
+    -webkit-print-color-adjust: exact;
+  }
+
+  h1 {
+    font-size: 17pt;
+    font-weight: normal;
+    letter-spacing: 2.4px;
+    text-align: center;
+    margin-bottom: 2px;
+  }
+  .contact {
+    text-align: center;
+    font-size: 7.8pt;
+    line-height: 1.32;
+    margin-bottom: 5px;
+  }
+  .contact a { color: #000; text-decoration: none; }
+  .sep { padding: 0 3.5px; }
+
+  h2 {
+    font-size: 8.6pt;
+    font-weight: bold;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+    border-bottom: 0.9px solid #000;
+    padding-bottom: 1px;
+    margin-top: 4px;
+    margin-bottom: 2.5px;
+  }
+
+  p.summary { text-align: justify; }
+
+  .entry { margin-bottom: 3px; }
+  .entry:last-child { margin-bottom: 0; }
+
+  .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .role { font-weight: bold; font-size: 8.6pt; }
+  .date { font-size: 7.8pt; font-style: italic; white-space: nowrap; }
+  .meta { font-style: italic; font-size: 7.9pt; margin: 0 0 1.2px; }
+
+  ul { list-style: none; margin: 0; }
+  li {
+    position: relative;
+    padding-left: 9px;
+    margin-bottom: 0.9px;
+    text-align: justify;
+  }
+  li::before { content: "\2022"; position: absolute; left: 1px; top: -0.3px; }
+
+  .skills div {
+    margin-bottom: 0.9px;
+    padding-left: 9px;
+    text-indent: -9px;
+  }
+
+  .gh { font-weight: normal; font-style: normal; font-size: 7.1pt; color: #000; text-decoration: underline; }
+  .sub { font-weight: bold; font-style: italic; margin: 2px 0 0.5px; }
+  .edu-line { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+</style>
+</head>
+<body>
+
+<h1>ISHANT BHOYAR</h1>
+<div class="contact">
+  Lucknow, India<span class="sep">|</span>+91-7798881236<span class="sep">|</span><a href="mailto:ishantbhoyar59@gmail.com">ishantbhoyar59@gmail.com</a><br>
+  <a href="https://github.com/ISHANT57">github.com/ISHANT57</a><span class="sep">|</span><a href="https://linkedin.com/in/ishant-bhoyar-555413214">linkedin.com/in/ishant-bhoyar-555413214</a><span class="sep">|</span><a href="https://ishant-portfolio-sxef.onrender.com">ishant-portfolio-sxef.onrender.com</a><span class="sep">|</span><a href="https://leetcode.com/u/Ishant_57/">leetcode.com/u/Ishant_57</a> (180+ solved)
+</div>
+
+<h2>Summary</h2>
+<p class="summary">
+Full Stack and Backend Engineer who ships production software: a clinical transcription platform built for a healthcare company,
+and multi-tenant RAG systems serving cited answers over private corpora. Strongest in TypeScript/Node.js and Python backends &mdash;
+durable job queues, provider abstractions with circuit breakers, row-level authorization, and evaluation harnesses that prove AI systems
+work before they ship. Writes tests and CI, not demos.
+</p>
+
+<h2>Experience</h2>
+<div class="entry">
+  <div class="row">
+    <span class="role">Software Developer Intern &mdash; GoQii Technologies</span>
+    <span class="date">Mumbai, India &nbsp;|&nbsp; Jun 2026 &ndash; Aug 2026</span>
+  </div>
+  <div class="meta">Built and shipped two production healthcare products.</div>
+  <div class="sub">Gooqi Health Transcriber &mdash; clinical transcription, SOAP notes and prescription generation <a class="gh" href="https://github.com/ISHANT57/Goqii-Transcriber-">GitHub</a></div>
+  <ul>
+    <li>Built the platform end to end &mdash; a 22,000-line TypeScript monorepo (Turborepo/pnpm) pairing a
+      <b>Next.js 15 / React 19</b> PWA with an <b>Express REST API</b>, turning doctor&ndash;patient consultations into
+      speaker-labelled transcripts and structured SOAP notes plus prescriptions for clinician sign-off.</li>
+    <li>Engineered a <b>durable Postgres-backed job queue</b>, replacing a Redis/BullMQ architecture and eliminating a separate
+      worker process and Redis add-on; jobs survive process restarts, retry transient failures with exponential backoff, and
+      recover both crashed-process orphans and hung-but-alive jobs.</li>
+    <li>Designed a <b>swappable ASR provider abstraction</b> (Sarvam, Deepgram, AssemblyAI, Google Chirp, faster-whisper) selected
+      by one environment variable with zero code change; every provider inherits automatic retry/backoff/timeout and
+      <b>circuit breaking</b> from a shared abstract base class.</li>
+    <li>Implemented AI note generation as a two-call <b>Google Gemini function-calling</b> flow, validated server-side with
+      <b>Zod</b> before any database write and retried once on schema failure &mdash; no unvalidated LLM output reaches Postgres.</li>
+    <li>Hardened for Indian healthcare compliance: <b>step-up re-authentication</b> on note sign-off (IT Act 2000 &sect;5) with an
+      IP/user-agent audit trail, an append-only consent log enforced by a database trigger the service-role key cannot edit, and
+      <b>Postgres Row-Level Security</b> across 21 migrations.</li>
+    <li>Shipped <b>crash-safe recording</b> (30-second MediaRecorder chunks persisted to IndexedDB before chunked upload, with
+      retry/backoff, session-resume and WakeLock) behind quality gates: <b>96 unit tests</b> (Vitest), <b>Playwright</b> E2E,
+      Sentry, rate limiting, and GitHub Actions CI running lint &rarr; typecheck &rarr; test &rarr; build on every PR.</li>
+  </ul>
+  <div class="sub">CareNexus &mdash; multi-tenant practice management platform for clinics <a class="gh" href="https://github.com/ISHANT57/CareNexus">GitHub</a></div>
+  <ul>
+    <li>Built a multi-tenant clinic management platform (React SPA on Vite, <b>Express</b> API, <b>Prisma</b>, Neon
+      <b>PostgreSQL</b>) with tenant-scoped isolation, modelling and seeding a demo dataset of <b>707 clinics across
+      160 areas</b>.</li>
+    <li>Implemented <b>JWT authentication with access and refresh tokens</b> plus role-based access control and email
+      verification, and modelled the schema in Prisma with a MySQL import path for migrating legacy practice data.</li>
+    <li>Engineered two <b>background workers</b> on an always-on service &mdash; a continuous sync worker and a nightly
+      risk-scoring cron &mdash; and a split Vercel/Render deployment using same-origin rewrites to eliminate CORS and enable
+      cookie-based auth with no frontend changes.</li>
+  </ul>
+</div>
+
+<h2>Projects</h2>
+
+<div class="entry">
+  <div class="row">
+    <span class="role">CampusAgent &mdash; Autonomous AI Agent Runtime <a class="gh" href="https://github.com/ISHANT57/CampusAgent">GitHub</a></span>
+    <span class="date">Python 3.12, FastAPI, React, Vite, Docker, SSE, PostgreSQL</span>
+  </div>
+  <div class="meta">An agent that plans, calls tools, reflects on results, and returns fully-traced answers &mdash; not a chatbot.</div>
+  <ul>
+    <li>Built a tool-calling agent runtime with planning, memory and reflection loops behind a clean HTTP boundary to a separate
+      retrieval service, so swapping the knowledge provider is a <b>single-file change</b>.</li>
+    <li>Engineered an evaluation harness measuring tool-selection accuracy and step efficiency that separates reasoning failures
+      from dependency outages &mdash; baseline <b>9/9 task success, 100% tool-selection accuracy, 0.96 mean step efficiency,
+      0 degraded runs</b>; selected the production model via a provider evaluation it passed at <b>36/36 format compliance</b>.</li>
+    <li>Enforced runtime reliability with <b>dual LLM providers with automatic fallback</b>, per-run token budgets and rate
+      limiting; backed by <b>316 backend tests</b> and CI running lint, type checks, migrations, dependency scanning and Docker
+      builds, with every decision replayable via live SSE streaming.</li>
+  </ul>
+</div>
+
+<div class="entry">
+  <div class="row">
+    <span class="role">CampusBrain &mdash; Multi-Tenant RAG Platform <a class="gh" href="https://github.com/ISHANT57/CampusBrain">GitHub</a></span>
+    <span class="date">FastAPI, PostgreSQL, Qdrant, BGE-M3, Docker Compose, React, TypeScript</span>
+  </div>
+  <div class="meta">Deployed over Sitare University's document corpus; domain-agnostic by design.</div>
+  <ul>
+    <li>Architected <b>hybrid retrieval</b> combining dense semantic search (BGE-M3 embeddings in Qdrant) with BM25 keyword
+      matching, fused via <b>Reciprocal Rank Fusion</b> &mdash; recovering exact-term matches that pure vector search misses.</li>
+    <li>Implemented <b>tenant isolation</b> via per-organization Qdrant collections plus JWT authentication and role-based access
+      control across Admin, Faculty and Student roles, with per-user rate limiting.</li>
+    <li>Built a background ingestion pipeline over <b>8 document formats</b> (PDF, DOCX, PPTX, XLSX, CSV, MD, TXT, images via OCR);
+      answers must cite evidence or refuse. Wrote a security suite covering <b>privilege escalation, path traversal, 401-vs-403
+      leakage and cross-user access</b>.</li>
+  </ul>
+</div>
+
+<div class="entry">
+  <div class="row">
+    <span class="role">LeetCode Progress Tracker <a class="gh" href="https://github.com/ISHANT57/LEETCODE-TRACKER">GitHub</a></span>
+    <span class="date">React 18, TypeScript, Node.js, Express, Drizzle ORM, PostgreSQL, GraphQL</span>
+  </div>
+  <div class="meta">Analytics platform tracking competitive-programming progress across university cohorts.</div>
+  <ul>
+    <li>Delivered a production tracker for <b>184 students</b> sustaining a <b>100% sync success rate</b> against LeetCode's
+      <b>GraphQL API</b> via automated daily syncs with retry logic and rate-limit handling, on type-safe <b>Drizzle ORM</b>
+      persistence with a TanStack Query frontend rendering 365-day heatmaps, streaks, cohort rankings and inactivity detection.</li>
+  </ul>
+</div>
+
+<div class="entry">
+  <div class="row">
+    <span class="role">GitaBot &mdash; RAG Q&amp;A over Sanskrit Scripture <a class="gh" href="https://github.com/ISHANT57/Gitabot_NYD_2026">GitHub</a></span>
+    <span class="date">Python, Flask, Mistral AI, Qdrant, FAISS, SQLite, Gemini</span>
+  </div>
+  <div class="meta">Semantic question answering across three scriptures with verse-level citations.</div>
+  <ul>
+    <li>Engineered a retrieval pipeline generating <b>1024-dimensional Mistral embeddings</b> over 400-token chunks with 100-token
+      overlap for verse-exact citation, then <b>optimized the FAISS index with 8-bit scalar quantization</b> to ~45 MB / ~120 MB
+      runtime so the service fits a <b>512 MB</b> free-tier container; added an OpenRouter/Mixtral fallback behind Gemini.</li>
+  </ul>
+</div>
+
+<h2>Technical Skills</h2>
+<div class="skills">
+  <div><b>Languages:</b> TypeScript, JavaScript, Python, Java, SQL</div>
+  <div><b>Frontend:</b> React 19, Next.js 15 (App Router), Vite, Tailwind CSS, Radix UI / shadcn, TanStack Query, PWA (Serwist)</div>
+  <div><b>Backend:</b> Node.js, Express, FastAPI, Flask, REST APIs, GraphQL, OpenAPI, Server-Sent Events, background workers, job queues</div>
+  <div><b>Databases:</b> PostgreSQL, MySQL, MongoDB, SQLite, Qdrant (vector), Row-Level Security, Prisma, Drizzle ORM, Alembic</div>
+  <div><b>Cloud &amp; DevOps:</b> Docker, Docker Compose, GitHub Actions CI/CD, Render, Vercel, Supabase, Neon, Turborepo, pnpm, Git, Linux, Sentry</div>
+  <div><b>AI / ML:</b> LLM function calling, RAG, hybrid search (BM25 + RRF), vector databases, embeddings (BGE-M3, Mistral), FAISS, agent tool-calling &amp; evaluation, Gemini, OpenAI, OpenRouter, ASR/speech-to-text, NLP</div>
+  <div><b>Testing &amp; Security:</b> Vitest, Playwright, pytest, supertest, unit / integration / E2E testing, evaluation harnesses; JWT/JWKS authentication, authorization &amp; RBAC, step-up re-auth, rate limiting, Helmet, Zod validation</div>
+  <div><b>Architecture:</b> System design, monorepos, provider abstraction, circuit breakers, retry/backoff, multi-tenancy, idempotent job processing, scalable application design, performance optimization</div>
+  <div><b>Coursework:</b> Data Structures &amp; Algorithms, DBMS, Operating Systems, Machine Learning, Artificial Intelligence, Web Development</div>
+</div>
+
+<h2>Education</h2>
+<div class="edu-line">
+  <span><b>B.Tech, Computer Science</b> &mdash; Sitare University (with SRMU), Lucknow &nbsp;|&nbsp; CGPA 7.94 / 10</span>
+  <span class="date">2024 &ndash; 2027 (Expected)</span>
+</div>
+<div class="meta" style="margin-top:1.5px;font-style:normal"><b>Achievement:</b> 100% merit-based B.Tech Scholarship, Sitare Foundation &mdash; awarded for academic excellence (Aug 2024 &ndash; Present)</div>
+
+</body>
+</html>
