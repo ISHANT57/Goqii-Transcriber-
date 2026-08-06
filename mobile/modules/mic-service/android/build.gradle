@@ -1,0 +1,46 @@
+apply plugin: 'com.android.library'
+
+group = 'app.gooqi.micservice'
+version = '0.1.0'
+
+// SDK 52 local-module wiring. `expo-module-gradle-plugin` does NOT exist in this
+// SDK line (it arrives in SDK 53+ via the settings plugin), so a local module has
+// to apply ExpoModulesCorePlugin.gradle from expo-modules-core by path.
+//
+// applyKotlinExpoModulesCorePlugin() applies kotlin-android itself and pins the
+// Kotlin version the rest of the project resolves — which is exactly why we must
+// NOT `apply plugin: 'kotlin-android'` or declare kotlin-stdlib by hand here.
+// useExpoPublishing() is deliberately omitted: it only configures maven
+// publishing, which a local module never needs.
+def expoModulesCorePlugin = new File(
+  project(":expo-modules-core").projectDir.absolutePath,
+  "ExpoModulesCorePlugin.gradle"
+)
+apply from: expoModulesCorePlugin
+applyKotlinExpoModulesCorePlugin()
+useCoreDependencies()
+
+buildscript {
+  // Lets the root project (expo-build-properties) drive the SDK versions instead
+  // of this module hardcoding numbers that then disagree with :app.
+  ext.safeExtGet = { prop, fallback ->
+    rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
+  }
+}
+
+android {
+  namespace 'app.gooqi.micservice'
+
+  compileSdkVersion safeExtGet("compileSdkVersion", 35)
+
+  defaultConfig {
+    minSdkVersion safeExtGet("minSdkVersion", 26)
+    targetSdkVersion safeExtGet("targetSdkVersion", 35)
+    versionCode 1
+    versionName '0.1.0'
+  }
+
+  lint {
+    abortOnError false
+  }
+}

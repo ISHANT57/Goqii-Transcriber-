@@ -1,7 +1,12 @@
 node_modules/
 .expo/
-android/
-ios/
+# ⚠ Anchored with a leading slash ON PURPOSE.
+# Bare `android/` and `ios/` also match modules/*/android and modules/*/ios,
+# which silently excludes the native source of every local Expo module.
+# expo-doctor flags this, and it already kept the mic-service Kotlin files
+# out of a commit once.
+/android/
+/ios/
 *.apk
 *.aab
 *.keystore
