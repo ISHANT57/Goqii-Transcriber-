@@ -74,3 +74,8 @@ mockaudios/
 # Generated PWA service worker (built by serwist from src/app/sw.ts at build
 # time) — a build artifact, not source.
 apps/web/public/sw.js
+
+# python bytecode
+scripts/__pycache__/
+__pycache__/
+*.pyc
