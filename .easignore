@@ -1,0 +1,85 @@
+# EAS Build archive filter.
+#
+# pnpm-workspace.yaml makes EAS treat THIS directory as the monorepo root, so it
+# archives the whole repo — 151 MB — when the Android build only needs mobile/.
+#
+# ⚠ TWO GOTCHAS:
+#  1. When .easignore exists, EAS uses it INSTEAD of .gitignore. Every ordinary
+#     ignore must be repeated here or it lands in the upload.
+#  2. Unanchored patterns match at EVERY depth. A bare `android/` or
+#     `build.gradle` would silently delete
+#     mobile/modules/mic-service/android/build.gradle and break the native
+#     module. Root-only entries are therefore anchored with a leading slash.
+
+# ── standard ignores (.gitignore is NOT consulted once this file exists) ──────
+node_modules/
+.git/
+.gradle/
+.expo/
+.vscode/
+.idea/
+.turbo/
+dist/
+out/
+coverage/
+*.log
+.env
+.env.*
+.DS_Store
+*.tsbuildinfo
+
+# ── build output ─────────────────────────────────────────────────────────────
+.next/                 # ~438 MB of the original archive
+/build/
+/mobile/android/       # prebuild output, regenerated on EAS
+/mobile/ios/
+
+# ── the actual heavyweights ──────────────────────────────────────────────────
+/mockaudios/           # 244 MB of test audio
+/univ.sitare.org.har   # 86 MB HAR capture
+/claudeguide/
+
+# ── the web/API monorepo — the Android build compiles none of it ─────────────
+/apps/
+/packages/
+/supabase/
+/docs/
+/scripts/
+/app/
+
+# ── root Gradle files belong to the old TWA, NOT to mobile/ ──────────────────
+/gradle/
+/gradlew
+/gradlew.bat
+/build.gradle
+/settings.gradle
+/gradle.properties
+
+# ── prior TWA build artifacts ────────────────────────────────────────────────
+*.aab
+*.apk
+*.idsig
+*.keystore
+/twa-manifest.json
+/manifest-checksum.txt
+/store_icon.png
+
+# ── career/personal artifacts, irrelevant to a build ─────────────────────────
+/interview-material/
+*.pdf
+*.docx
+/resume.html
+/resume-gdocs.html
+/Ishant_Bhoyar_Resume_ATS.md
+
+# ── misc ─────────────────────────────────────────────────────────────────────
+*.har
+/test_params.ts
+/test_paths.ts
+/test_subdomains.ts
+/test_vertex.ts
+/test_api.html
+/goqiitranscriber.html
+/generate_archive.ps1
+/start-local.bat
+/stop-local.bat
