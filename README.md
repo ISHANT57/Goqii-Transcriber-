@@ -1,154 +1,157 @@
 # Gooqi Health Transcriber
 
-Clinical AI tool that records doctor–patient consultations, transcribes them with
-speaker labels (Indian English / Hindi / Hinglish), and generates structured SOAP
-notes + prescriptions for doctor review and sign-off. See `PRD.md` for the full spec,
-and **`docs/`** for the complete engineering knowledge base (architecture, production
-engineering, security, failure scenarios, interview prep — see `docs/MASTER_INDEX.md`).
+Records doctor–patient consultations and turns them into a draft SOAP note, prescriptions and a plain-language visit summary for the doctor to review and sign off.
 
-## Monorepo layout
+**Live demo:** https://goqii-transcriber-web.vercel.app/
 
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-15-black?logo=next.js)
+![Supabase](https://img.shields.io/badge/Supabase-3FCF8E?logo=supabase&logoColor=white)
+
+## Overview
+
+A doctor records the consultation in the browser after the patient gives consent. The audio is uploaded in chunks while recording. Once recording stops, a background job transcribes it with speaker labels and uses Google Gemini to draft a structured SOAP note, prescriptions and vitals. Transcription runs after the recording ends, not live. The doctor edits the draft and signs it off, which triggers a patient-facing visit summary. It is aimed at Indian clinics: the consent text is in English and Hindi, and the UI says Hindi, Hinglish and English consultations all work.
+
+Built during a Software Developer internship at GOQii. The PRD and the initial monorepo were committed by [Janu-Chaudhary](https://github.com/Janu-Chaudhary).
+
+## Features
+
+- **Consent gate:** no consent, no session. Consent is shown in English or Hindi and written to an append-only `consent_log`, which a DB trigger protects from edits.
+- **Crash-safe recording:** 30-second `MediaRecorder` chunks are stored in IndexedDB before upload, with retry/backoff, a resume banner after a reload, and WakeLock.
+- **Swappable speech-to-text:** pick a provider with `ASR_PROVIDER`: `mock`, `sarvam`, `sarvam_batch`, `deepgram`, `assemblyai`, `google_chirp`, `faster_whisper` or `goqii_vertex`.
+- **AI note drafting:** Gemini (`gemini-2.5-flash`) function calls produce the SOAP note, prescriptions and vitals. Each output is validated with Zod before it is saved, with one retry on validation failure. If the prescription or vitals step fails, it can be retried on its own.
+- **Review and sign-off:** editable draft with dose, frequency and allergy-conflict warnings. Sign-off needs a fresh re-authentication, and the API records the method, IP and user agent.
+- **Visit summary:** after sign-off, a plain-English summary for the patient is generated from the final note.
+- **Patients:** patient records, session history, vitals over time, and follow-up reminders based on the note's follow-up date.
+- **Note templates and an analytics page** for the signed-in doctor.
+- **Account security:** email OTP or password login, optional TOTP two-factor, Supabase row-level security, and an immutable audit log for deletions.
+- **PWA:** installable web app with a service worker (Serwist).
+- **Android shell (experimental):** `mobile/` is an Expo/React Native app. It wraps the web app in a WebView and records audio natively with a foreground service, so recording keeps going when the screen is locked. See [`mobile/README.md`](mobile/README.md). It notes that a server-side change for its M4A audio still has to be made or checked.
+
+## Tech stack
+
+| Layer | Tools |
+|---|---|
+| Web | Next.js 15 (App Router), React 19, Tailwind CSS, Radix UI, Serwist (PWA) |
+| API | Node.js, Express, Zod, Helmet, express-rate-limit / Upstash Ratelimit, Sentry (optional) |
+| AI | Google Gemini via `@google/genai`; ASR providers listed above |
+| Data | Supabase (Postgres, Auth, Storage), SQL migrations with RLS |
+| Mobile | Expo / React Native, a small Kotlin native module |
+| Tooling | pnpm workspaces, Turborepo, Vitest, Supertest, Playwright, GitHub Actions |
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[Browser: consent + record] -->|30s chunks| B[Express API]
+  B --> S[(Supabase Storage)]
+  B -->|enqueue| Q[(processing_jobs table)]
+  Q --> W[Job runner]
+  W -->|transcribe| ASR[ASR provider]
+  W -->|SOAP / Rx / vitals| G[Gemini]
+  W --> DB[(Supabase Postgres)]
+  DB --> R[Doctor reviews + signs off]
+  R -->|enqueue| Q
+  W -->|visit summary| G
 ```
-apps/
-  web/      Next.js 15 (App Router) — auth, recording, review, sign-off, history, analytics
-  api/      Express REST API — sessions, chunked upload, in-process durable job queue,
-            ASR + LLM pipeline, all background processing (no separate worker process)
-  worker/   Empty — legacy from an earlier BullMQ/Redis architecture, migrated away
-            from (see docs/OPERATIONS.md §8). Do not add code here.
-packages/
-  shared/   @gooqi/shared — ASR/LLM provider abstractions, resilience primitives
-            (circuit breaker, retry/backoff), cache/storage/queue/notification
-            interfaces, Zod schemas, DB types
-supabase/   SQL migrations (0001–0018), RLS, storage bucket, ALL_MIGRATIONS.sql
-scripts/    preflight.mjs (env/connectivity check), backup.mjs (manual DB export)
-docs/       Complete engineering documentation — start at docs/MASTER_INDEX.md
-```
 
-## Prerequisites
+The job queue is a Postgres table (`processing_jobs`), not Redis. It survives restarts, retries transient failures with backoff, and recovers stuck jobs. By default the job runner runs inside the API process. Setting `ENABLE_JOB_RUNNER=false` on the API and running `apps/api/src/worker.ts` splits it into a separate worker. `render.yaml` uses that two-service setup.
 
-- Node ≥ 20, pnpm
-- A Supabase project (free tier is fine) — provides Postgres, Auth, and Storage
-- A Gemini API key (for note generation)
+More detail: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/DESIGN_DECISIONS.md`](docs/DESIGN_DECISIONS.md), [`docs/PRODUCTION_ENGINEERING.md`](docs/PRODUCTION_ENGINEERING.md).
 
-No Redis, no separate worker/job-runner process required — the durable job queue is
-Postgres-backed and runs in-process inside `apps/api` (see `docs/ARCHITECTURE.md §8`).
+## Getting started
 
-## 1. Install
+### Prerequisites
+
+- Node.js 20+ (CI uses 22) and pnpm 9
+- A Supabase project (Postgres, Auth, Storage)
+- A Gemini API key
+- For real transcription: an API key or URL for one ASR provider (`mock` works without one)
+
+### Install
 
 ```bash
 pnpm install
 ```
 
-## 2. Configure environment
+### Configure environment
 
-Copy `.env.example` → `.env` and fill in the required variables.
+Copy `.env.example` to `.env`. The web app reads its `NEXT_PUBLIC_*` values from `apps/web/.env.local` (see `apps/web/.env.local.example`).
 
-| Var | Needed by | Notes / Values |
-|-----|-----------|----------------|
-| `NEXT_PUBLIC_SUPABASE_URL` / `SUPABASE_URL` | All | The URL of your Supabase project. |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Web | Supabase anon key (safe for browser access). |
-| `SUPABASE_SERVICE_ROLE_KEY` | API | Supabase service role key (keep secret, bypasses RLS). |
-| `SUPABASE_JWT_SECRET` | API | Only needed for legacy HS256 Supabase projects; asymmetric (ES256/RS256, current default) projects verify locally via JWKS with no secret. |
-| `GEMINI_API_KEY` | API | Google Gemini key required for SOAP/prescription/summary generation. |
-| `ASR_PROVIDER` | API | Speech-to-text provider: `mock` for local dev; `sarvam_batch`, `deepgram`, `assemblyai`, `google_chirp`, or `faster_whisper` for real transcription. **Never leave this as `mock` in a real deployment — see `docs/PRODUCTION_ENGINEERING.md §8`.** |
-| `SARVAM_API_KEY` / `DEEPGRAM_API_KEY` / `ASSEMBLYAI_API_KEY` / `FASTER_WHISPER_URL` | API | Whichever provider `ASR_PROVIDER` selects. |
-| `API_PORT` / `WEB_ORIGIN` / `NEXT_PUBLIC_API_URL` | — | Network configuration. Defaults: `4000` / `http://localhost:3000` / `http://localhost:4000`. |
+| Variable | Used by | Purpose |
+|---|---|---|
+| `SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL` | API, web | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | web | Supabase anon key |
+| `SUPABASE_SERVICE_ROLE_KEY` | API | Server-side Supabase key (bypasses RLS) |
+| `SUPABASE_JWT_SECRET` | API | Only for legacy HS256 Supabase projects |
+| `GEMINI_API_KEY` | API | Note, prescription, vitals and summary generation |
+| `ASR_PROVIDER` | API | Which speech-to-text provider to use (default `mock`) |
+| `SARVAM_API_KEY`, `DEEPGRAM_API_KEY`, `ASSEMBLYAI_API_KEY`, `FASTER_WHISPER_URL`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOQII_VERTEX_CLIENT_ID`, `GOQII_VERTEX_CLIENT_SECRET`, `GOQII_VERTEX_URL` | API | Credentials for the selected provider only |
+| `API_PORT`, `WEB_ORIGIN`, `NEXT_PUBLIC_API_URL` | API, web | Networking (defaults: `4000`, `http://localhost:3000`, `http://localhost:4000`) |
+| `ENABLE_JOB_RUNNER` | API | `false` to run jobs in the separate worker instead |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `SENTRY_DSN` | API | Optional: shared rate limiting and error reporting |
 
-`apps/web/.env.local` holds the `NEXT_PUBLIC_*` variables for the browser build.
+The API validates its config at startup and exits with a clear message if something required is missing.
 
-## 3. Apply the database schema
+Do not leave `ASR_PROVIDER=mock` in a real deployment. It returns a fixed transcript.
 
-**Option A — SQL Editor (Easiest)**
-1. Open your Supabase Dashboard → SQL Editor.
-2. Copy the entire contents of `supabase/ALL_MIGRATIONS.sql`, paste, and run. This creates every table, RLS policy, the append-only consent trigger, the transactional delete functions, and the private `session-audio` storage bucket.
+### Set up the database
 
-**Option B — Supabase CLI**
+Run `supabase/ALL_MIGRATIONS.sql` in the Supabase SQL Editor, or use the CLI:
+
 ```bash
 supabase link --project-ref <your-project-ref>
 supabase db push
 ```
 
-*Ensure Email OTP sign-in is enabled (Authentication → Providers → Email → "Email OTP" / magic link).*
+This sets up the tables, RLS policies and the private `session-audio` storage bucket. Enable Email OTP sign-in in Supabase Auth.
 
-## 4. Run the application
-
-```bash
-pnpm preflight   # verify env vars + Supabase/Gemini connectivity (optional but recommended)
-pnpm dev         # runs apps/web + apps/api concurrently under Turborepo
-```
-
-Or individually:
-```bash
-pnpm --filter @gooqi/web dev   # Frontend (:3000)
-pnpm --filter @gooqi/api dev   # API + in-process job queue (:4000)
-```
-
-## 5. End-to-end testing
-
-1. Set `ASR_PROVIDER=mock`, start `pnpm dev`.
-2. Sign in (email OTP), click **New Session**, enter patient details, tick consent, **Start**.
-3. Record a short consultation, **Stop** — audio uploads and finalizes, transcription begins automatically.
-4. The `mock` provider returns a deterministic transcript immediately; the SOAP note and prescriptions generate via Gemini, and the session moves to **Draft**.
-5. To test with real transcription, set `ASR_PROVIDER` to a real provider and its API key.
-
-## Security & compliance
-
-- **Attributable sign-off (IT Act 2000 §5)** — finalising a note requires a fresh
-  step-up re-authentication (password re-entry or emailed code); the API verifies
-  the proof and records `signoff_method` / IP / user-agent.
-- **Consent** — hard gate, shown in EN/HI, written to an append-only `consent_log`
-  (DB-trigger-enforced — not even the service-role key can edit it).
-- **Docs**: `docs/legal/DPA_TEMPLATE.md`, `docs/compliance/DPDP_CHECKLIST.md`, and
-  `docs/SECURITY.md` (the full engineering-level security writeup).
-
-## Testing
+### Run
 
 ```bash
-pnpm test    # vitest across packages.shared and apps/api
+pnpm preflight   # optional: checks env vars and Supabase/Gemini connectivity
+pnpm dev         # web on :3000, API (with in-process job runner) on :4000
 ```
 
-`packages/shared` covers WER metrics, sign-off validation, Zod schemas, the circuit
-breaker, the session state machine, and the LLM provider's retry/backoff/timeout
-logic. `apps/api` covers config validation and rate-limiter security logic. **No
-route-level integration tests exist yet** — see `docs/TESTING_STRATEGY.md` for the
-full, honest breakdown of what's tested and what isn't.
+Or run one app at a time:
 
-CI (`.github/workflows/ci.yml`) runs lint → typecheck → test → build on every PR.
+```bash
+pnpm --filter @gooqi/web dev
+pnpm --filter @gooqi/api dev
+pnpm --filter @gooqi/api start:worker   # only if ENABLE_JOB_RUNNER=false
+```
 
-## Architecture notes
+### Test
 
-- **ASR is swappable** behind `ASRProvider` (`packages/shared/src/asr`) — switch
-  providers via the `ASR_PROVIDER` env var only, no code change.
-- **LLM calls are swappable** behind `LLMProvider` (`packages/shared/src/llm`) —
-  currently `GeminiLLMProvider`; both ASR and LLM providers get automatic
-  retry/backoff/timeout/circuit-breaking from their abstract base class.
-- **Note generation** is a two-call Google Gemini function-calling flow, validated
-  server-side with Zod before any DB write, with a one-shot retry on validation
-  failure. Model: `gemini-2.5-flash`.
-- **Crash-safe recording**: 30s `MediaRecorder` chunks written to IndexedDB before
-  upload, with retry/backoff, a resume banner on reload, WakeLock, and
-  background-flush on tab hide.
-- **The job queue is durable and Postgres-backed** (`processing_jobs` table) — not
-  Redis/BullMQ. It survives process restarts, retries transient failures with
-  backoff, and recovers both crashed-process orphans and hung-but-alive jobs.
-- **Consent is a hard gate**: no consent → no session; every consent is written to
-  the append-only `consent_log`.
+```bash
+pnpm test                          # Vitest: packages/shared and apps/api (incl. Supertest route tests)
+pnpm --filter @gooqi/web test:e2e  # Playwright
+```
 
-Full detail on all of the above, including *why* each decision was made and its
-tradeoffs: **`docs/ARCHITECTURE.md`**, **`docs/PRODUCTION_ENGINEERING.md`**,
-**`docs/DESIGN_DECISIONS.md`**.
+CI (`.github/workflows/ci.yml`) runs lint, typecheck, test and build.
 
-## Deployment (Render + Vercel + Supabase)
+## Deployment
 
-- **`apps/api`** deploys to Render (`render.yaml` — free tier, single instance) as
-  one service, no separate worker, no Redis add-on needed.
-- **`apps/web`** deploys to Vercel; set the `NEXT_PUBLIC_*` vars + `NEXT_PUBLIC_API_URL`.
-- Database/Auth/Storage: Supabase (free tier).
-- **Manual backup**: `pnpm backup` (`scripts/backup.mjs`) exports the clinically
-  significant tables to JSON; `.github/workflows/backup.yml` runs it on-demand once
-  `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY` are added as repo secrets.
-- For DPDP compliance, use a self-hosted ASR provider (`faster_whisper`) as the
-  DPA-free fallback, or a vendor with a signed DPA.
+- `apps/web` → Vercel (`apps/web/vercel.json`)
+- `apps/api` → Render via `render.yaml`: an HTTP API service plus a background worker. `apps/api/vercel.json` is also present.
+- Supabase for Postgres, Auth and Storage
+- `pnpm backup` (`scripts/backup.mjs`) exports key tables to JSON. `.github/workflows/backup.yml` runs it on demand.
 
-See **`docs/OPERATIONS.md`** for the full deployment topology, runbooks, and known
-operational gaps.
+See [`DEPLOYMENT.md`](DEPLOYMENT.md) and [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
+
+## Project structure
+
+```
+apps/
+  web/        Next.js app: landing, login, recording, review/sign-off, patients, analytics, settings
+  api/        Express API, job runner (src/lib/jobs.ts, processor.ts) and standalone worker.ts
+packages/
+  shared/     @gooqi/shared: ASR and LLM provider abstractions, prompts, Zod schemas,
+              circuit breaker, session state machine, DB types
+mobile/       Expo Android shell with native background recording
+supabase/     SQL migrations 0001–0021, ALL_MIGRATIONS.sql, seed
+scripts/      preflight.mjs, backup.mjs
+docs/         Architecture, security, operations, testing strategy
+```
+
+The repo also holds the PRD (`PRD.md`), compliance templates (`docs/compliance/`, `docs/legal/`) and several study and interview-notes folders that the app does not need.
