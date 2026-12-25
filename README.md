@@ -12,6 +12,7 @@
 ![Android](https://img.shields.io/badge/Android-Expo%20shell-3DDC84?logo=android&logoColor=white)
 
 [Live demo](https://goqii-transcriber-web.vercel.app/) ·
+[Screenshots](#screenshots) ·
 [Features](#features) ·
 [How it works](#how-it-works) ·
 [Getting started](#getting-started) ·
@@ -21,13 +22,42 @@
 
 </div>
 
-> **About the screenshot.** It shows the real web app running against **scripted sample data**: a fictional clinic, doctor and patients, with a made-up Hinglish transcript and note. Nothing is a real patient, and the notes were not produced by a live speech or language model. The "Live demo" link is the real deployment.
+> **About the screenshots.** They show the real web app running against **scripted sample data**: a fictional clinic, doctor and patients, with a made-up Hinglish transcript and note. Nothing is a real patient, and the notes were not produced by a live speech or language model. The "Live demo" link is the real deployment.
 
 ## Overview
 
 A doctor records the consultation in the browser after the patient gives consent. The audio is uploaded in chunks while recording. Once recording stops, a background job transcribes it with speaker labels and uses Google Gemini to draft a structured SOAP note, prescriptions and vitals. Transcription runs after the recording ends, not live. The doctor edits the draft and signs it off, which triggers a patient-facing visit summary. It is aimed at Indian clinics: the consent text is in English and Hindi, and the UI says Hindi, Hinglish and English consultations all work.
 
 Built during a Software Developer internship at GOQii. The PRD and the initial monorepo were committed by [Janu-Chaudhary](https://github.com/Janu-Chaudhary).
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/sessions.png"><img src="docs/screenshots/sessions.png" alt="Sessions list with follow-up reminders" width="100%" /></a>
+      <br/><b>Sessions</b><br/>
+      Every consultation with its status (draft, final, transcribing, failed), plus follow-ups that are due or overdue.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/review-prescriptions.png"><img src="docs/screenshots/review-prescriptions.png" alt="Prescriptions tab with an allergy warning" width="100%" /></a>
+      <br/><b>Review and prescriptions</b><br/>
+      The doctor edits the draft transcript, SOAP note and prescriptions. Dose, frequency and allergy-conflict warnings are advisory and never block.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/signed-note.png"><img src="docs/screenshots/signed-note.png" alt="Signed-off note with the patient visit summary" width="100%" /></a>
+      <br/><b>Signed-off note and visit summary</b><br/>
+      After sign-off the app generates a plain-language summary the patient can read, which the doctor can edit or regenerate.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/patients.png"><img src="docs/screenshots/patients.png" alt="Patients directory" width="100%" /></a>
+      <br/><b>Patients</b><br/>
+      A directory with visit counts and last visit.
+    </td>
+  </tr>
+</table>
 
 ## Features
 
